@@ -265,64 +265,99 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onNavigate, showToas
             DRISHTI is engineered as a zero-dependency, self-contained cyber intelligence suite. You can download and deploy it directly on any Windows workstation, SOC terminal, or isolated laboratory network without internet access.
           </p>
 
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-            {/* Package 1: Standalone Windows App */}
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+            {/* Package 1: Direct Standalone .EXE */}
+            <div className="border border-signalGreen bg-boneLight p-4 flex flex-col justify-between space-y-3 relative overflow-hidden">
+              <div className="absolute top-0 right-0 bg-signalGreen text-white text-[8px] font-bold px-2 py-0.5 uppercase tracking-wider">
+                RECOMMENDED
+              </div>
+              <div>
+                <div className="flex items-center justify-between mt-1">
+                  <span className="text-xs font-bold font-grotesk uppercase text-ink">
+                    1. DIRECT STANDALONE .EXE
+                  </span>
+                  <span className="text-[9px] font-bold px-1.5 py-0.5 bg-signalGreenBg text-signalGreen border border-signalGreen">
+                    NO UNZIP REQUIRED
+                  </span>
+                </div>
+                <p className="text-[10px] text-charcoal font-mono mt-2 leading-relaxed">
+                  Single-file executable binary with self-contained Python 3.12 runtime, Web UI, and SQLite engine. Direct download and run without extracting.
+                </p>
+                <div className="text-[9px] font-mono text-pencil mt-2 space-y-0.5">
+                  <div>• Binary: <strong>DRISHTI.exe</strong> (Single Executable)</div>
+                  <div>• Arch: Windows 10 / 11 / Server (x86_64)</div>
+                  <div>• Runtime: Zero installation required</div>
+                </div>
+              </div>
+
+              <a
+                href="/download/exe"
+                download="DRISHTI.exe"
+                className="w-full bg-signalGreen hover:bg-forestGreen text-white px-3 py-2 text-xs font-mono font-bold border border-hairline shadow-xs flex items-center justify-center gap-2 transition-colors cursor-pointer text-center no-underline"
+              >
+                <DoodleIcon name="download" size={12} className="text-white" />
+                <span>[ DOWNLOAD DRISHTI.EXE ]</span>
+              </a>
+            </div>
+
+            {/* Package 2: Standalone Windows App ZIP */}
             <div className="border border-hairline bg-boneLight p-4 flex flex-col justify-between space-y-3">
               <div>
                 <div className="flex items-center justify-between">
                   <span className="text-xs font-bold font-grotesk uppercase text-ink">
-                    1. STANDALONE WINDOWS APP (.EXE)
+                    2. WINDOWS ARCHIVE (.ZIP)
                   </span>
                   <span className="text-[9px] font-bold px-1.5 py-0.5 bg-signalGreenBg text-signalGreen border border-signalGreen">
-                    NO PYTHON REQUIRED
+                    PORTABLE SUITE
                   </span>
                 </div>
-                <p className="text-[10px] text-charcoal font-mono mt-1.5">
-                  Packaged PyInstaller binary distribution with embedded Python runtime, compiled Web UI, and full SQLite engine. Extract and run <strong className="text-ink">DRISHTI.exe</strong> directly.
+                <p className="text-[10px] text-charcoal font-mono mt-2 leading-relaxed">
+                  Full standalone distribution folder containing DRISHTI.exe, offline environment dependencies, and desktop launch scripts.
                 </p>
                 <div className="text-[9px] font-mono text-pencil mt-2 space-y-0.5">
-                  <div>• Package: DRISHTI-v1.0.0-Windows-x64.zip (~65.6 MB)</div>
-                  <div>• Target: Windows 10 / 11 / Server 2019+ (x86_64)</div>
+                  <div>• Package: DRISHTI-v1.0.0-Windows-x64.zip (~66 MB)</div>
+                  <div>• Structure: Unzip and double-click DRISHTI.exe</div>
+                  <div>• Air-Gap: 100% offline isolated operation</div>
                 </div>
               </div>
 
               <a
                 href="/download/release"
                 download="DRISHTI-v1.0.0-Windows-x64.zip"
-                className="w-full bg-signalGreen hover:bg-forestGreen text-white px-3 py-2 text-xs font-mono font-bold border border-hairline shadow-xs flex items-center justify-center gap-2 transition-colors cursor-pointer text-center no-underline"
+                className="w-full bg-ink hover:bg-charcoal text-white px-3 py-2 text-xs font-mono font-bold border border-hairline shadow-xs flex items-center justify-center gap-2 transition-colors cursor-pointer text-center no-underline"
               >
                 <DoodleIcon name="download" size={12} className="text-white" />
-                <span>[ DOWNLOAD STANDALONE APP (.ZIP) ]</span>
+                <span>[ DOWNLOAD APP (.ZIP) ]</span>
               </a>
             </div>
 
-            {/* Package 2: Full Source Distribution */}
+            {/* Package 3: Full Source Distribution */}
             <div className="border border-hairline bg-boneLight p-4 flex flex-col justify-between space-y-3">
               <div>
                 <div className="flex items-center justify-between">
                   <span className="text-xs font-bold font-grotesk uppercase text-ink">
-                    2. COMPLETE SOURCE PACKAGE & SCRIPTS
+                    3. SOURCE & SCRIPTS (.ZIP)
                   </span>
                   <span className="text-[9px] font-bold px-1.5 py-0.5 bg-pureWhite text-charcoal border border-hairline">
-                    1-CLICK INSTALL BATCH
+                    DEVELOPER PACK
                   </span>
                 </div>
-                <p className="text-[10px] text-charcoal font-mono mt-1.5">
+                <p className="text-[10px] text-charcoal font-mono mt-2 leading-relaxed">
                   Full production repository with automated setup scripts (<strong className="text-ink">install.bat</strong>), desktop window launcher (<strong className="text-ink">start_desktop_app.bat</strong>), and backend API.
                 </p>
                 <div className="text-[9px] font-mono text-pencil mt-2 space-y-0.5">
-                  <div>• Package: drishti-v1.0.0-standalone.zip (~150 MB)</div>
-                  <div>• Includes: Frontend bundle, Python venv, SQLite schema</div>
+                  <div>• Package: drishti-v1.0.0-standalone.zip (~379 MB)</div>
+                  <div>• Includes: Complete source, virtualenv & tests</div>
                 </div>
               </div>
 
               <a
                 href="/download/standalone"
                 download="drishti-v1.0.0-standalone.zip"
-                className="w-full bg-ink hover:bg-charcoal text-white px-3 py-2 text-xs font-mono font-bold border border-hairline shadow-xs flex items-center justify-center gap-2 transition-colors cursor-pointer text-center no-underline"
+                className="w-full bg-boneDark hover:bg-bone border border-hairline text-ink px-3 py-2 text-xs font-mono font-bold shadow-xs flex items-center justify-center gap-2 transition-colors cursor-pointer text-center no-underline"
               >
-                <DoodleIcon name="download" size={12} className="text-white" />
-                <span>[ DOWNLOAD SOURCE PACKAGE (.ZIP) ]</span>
+                <DoodleIcon name="download" size={12} className="text-ink" />
+                <span>[ DOWNLOAD SOURCE (.ZIP) ]</span>
               </a>
             </div>
           </div>

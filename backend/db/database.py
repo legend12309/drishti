@@ -35,7 +35,35 @@ def normalize_pg_param(param: Any) -> Any:
 def normalize_pg_params(params: tuple) -> tuple:
     return tuple(normalize_pg_param(p) for p in params)
 
-DATA_DIR = Path(__file__).resolve().parent.parent.parent / "data"
+import sys
+
+if getattr(sys, 'frozen', False):
+    # Standalone PyInstaller runtime: store user database in persistent data folder next to the .exe
+    exe_dir = Path(sys.executable).parent
+    try:
+        cand = exe_dir / "data"
+        cand.mkdir(parents=True, exist_ok=True)
+        test_file = cand / ".write_test"
+        test_file.touch()
+        test_file.unlink()
+        DATA_DIR = cand
+    except Exception:
+        DATA_DIR = Path(os.getenv("LOCALAPPDATA", str(Path.home()))) / "DRISHTI" / "data"
+        DATA_DIR.mkdir(parents=True, exist_ok=True)
+
+    db_file = DATA_DIR / "drishti.db"
+    if not db_file.exists():
+        meipass_data = Path(getattr(sys, '_MEIPASS', '')) / "data" / "drishti.db"
+        if meipass_data.exists():
+            import shutil
+            try:
+                shutil.copy(meipass_data, db_file)
+            except Exception:
+                pass
+else:
+    DATA_DIR = Path(__file__).resolve().parent.parent.parent / "data"
+    DATA_DIR.mkdir(parents=True, exist_ok=True)
+
 DB_PATH = DATA_DIR / "drishti.db"
 
 # Database connection settings

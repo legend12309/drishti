@@ -353,6 +353,27 @@ async def security_audit_status() -> Dict[str, Any]:
 
 RELEASES_DIR = BASE_DIR / "releases"
 
+@app.get("/download/exe", include_in_schema=True)
+@app.get("/download/DRISHTI.exe", include_in_schema=True)
+async def download_windows_exe():
+    """Serves the standalone direct DRISHTI.exe executable binary."""
+    # Check releases directory first
+    exe_path = RELEASES_DIR / "DRISHTI.exe"
+    if not exe_path.exists():
+        exe_path = BASE_DIR / "dist" / "DRISHTI.exe"
+    if not exe_path.exists():
+        exe_path = BASE_DIR / "dist" / "DRISHTI" / "DRISHTI.exe"
+    if not exe_path.exists():
+        raise HTTPException(status_code=404, detail="Standalone DRISHTI.exe executable not found on server")
+    return FileResponse(
+        path=str(exe_path),
+        filename="DRISHTI.exe",
+        media_type="application/vnd.microsoft.portable-executable",
+        headers={
+            "Content-Disposition": 'attachment; filename="DRISHTI.exe"',
+        }
+    )
+
 @app.get("/download/release", include_in_schema=True)
 async def download_windows_release():
     """Serves the standalone DRISHTI Windows-x64 binary release zip."""

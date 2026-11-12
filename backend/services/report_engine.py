@@ -11,9 +11,9 @@ import hashlib
 from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional
 
-from backend.db.database import get_db
+from backend.db.database import get_db, DATA_DIR
 
-REPORTS_DIR = os.path.join(os.path.dirname(__file__), "..", "..", "data", "reports")
+REPORTS_DIR = str(DATA_DIR / "reports")
 os.makedirs(REPORTS_DIR, exist_ok=True)
 
 
