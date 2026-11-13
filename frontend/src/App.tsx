@@ -219,6 +219,7 @@ export default function App() {
         onNavigateToSettings={() => setActiveTab('settings')}
         onCreateScan={() => setActiveTab('recon')}
         onNavigateToIntel={() => setActiveTab('intel')}
+        showToast={showToast}
       />
 
       {/* Core Layout Container (Rail + Main Workspace Canvas) */}

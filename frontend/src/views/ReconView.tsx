@@ -82,7 +82,101 @@ export const ReconView: React.FC<ReconViewProps> = ({ onNavigate, showToast }) =
   const [loaError, setLoaError] = useState<string | null>(null);
   const [expandedStageIndex, setExpandedStageIndex] = useState<number | null>(null);
 
+  // Coordinated scanner selection state (all active by default)
+  const [selectedScanners, setSelectedScanners] = useState<string[]>(['nmap', 'httpx', 'zap', 'trivy', 'nuclei']);
+
+  const toggleScanner = (scannerId: string) => {
+    setSelectedScanners((prev) => {
+      if (prev.includes(scannerId)) {
+        if (prev.length === 1) return prev; // Keep at least one scanner active
+        return prev.filter((s) => s !== scannerId);
+      } else {
+        return [...prev, scannerId];
+      }
+    });
+  };
+
+  const toggleAllScanners = () => {
+    const all = ['nmap', 'httpx', 'zap', 'trivy', 'nuclei'];
+    if (selectedScanners.length === all.length) {
+      setSelectedScanners(['nmap']); // Keep primary nmap active
+    } else {
+      setSelectedScanners(all);
+    }
+  };
+
   const eventSourceRef = useRef<EventSource | null>(null);
+  const pollIntervalRef = useRef<any>(null);
+
+  // Platform Reset Listener
+  useEffect(() => {
+    const handlePlatformReset = () => {
+      if (eventSourceRef.current) {
+        eventSourceRef.current.close();
+        eventSourceRef.current = null;
+      }
+      if (pollIntervalRef.current) {
+        clearInterval(pollIntervalRef.current);
+        pollIntervalRef.current = null;
+      }
+      setScanning(false);
+      setProgress(0);
+      setStatusText('Awaiting target assessment');
+      setCurrentScanId(null);
+      setOrchestratorWorkflow(null);
+      setSubdomains([]);
+      setObservations([]);
+      localStorage.removeItem(STORAGE_KEY);
+    };
+    window.addEventListener('drishti_platform_reset', handlePlatformReset);
+    return () => window.removeEventListener('drishti_platform_reset', handlePlatformReset);
+  }, []);
+
+  // Cleanup on unmount to prevent leaked SSE and polling timers
+  useEffect(() => {
+    return () => {
+      if (eventSourceRef.current) {
+        eventSourceRef.current.close();
+        eventSourceRef.current = null;
+      }
+      if (pollIntervalRef.current) {
+        clearInterval(pollIntervalRef.current);
+        pollIntervalRef.current = null;
+      }
+    };
+  }, []);
+
+  const resetEntirePlatform = async () => {
+    try {
+      const res = await fetch('/api/scans/reset', { method: 'POST' });
+      if (res.ok) {
+        if (eventSourceRef.current) {
+          eventSourceRef.current.close();
+          eventSourceRef.current = null;
+        }
+        if (pollIntervalRef.current) {
+          clearInterval(pollIntervalRef.current);
+          pollIntervalRef.current = null;
+        }
+        setScanning(false);
+        setProgress(0);
+        setStatusText('Awaiting target assessment');
+        setCurrentScanId(null);
+        setOrchestratorWorkflow(null);
+        setSubdomains([]);
+        setObservations([]);
+        localStorage.removeItem(STORAGE_KEY);
+        window.dispatchEvent(new CustomEvent('drishti_platform_reset'));
+        if (showToast) {
+          showToast('success', 'Platform Reset Complete', 'All active tasks cleared & pipeline returned to idle state.');
+        }
+      } else {
+        if (showToast) showToast('error', 'Reset Failed', 'Server returned error status.');
+      }
+    } catch (e: any) {
+      if (showToast) showToast('error', 'Reset Error', e.message || 'Could not reset platform.');
+    }
+  };
 
   const checkAuthorization = useCallback(async (domainToCheck: string, scopeToCheck: string = 'FULL_PASSIVE') => {
     if (!domainToCheck || !domainToCheck.trim()) {
@@ -153,7 +247,15 @@ export const ReconView: React.FC<ReconViewProps> = ({ onNavigate, showToast }) =
   }, []);
 
   const attachWorkflowStream = useCallback((workflowId: string, targetDomain?: string) => {
-    if (eventSourceRef.current) eventSourceRef.current.close();
+    if (eventSourceRef.current) {
+      eventSourceRef.current.close();
+      eventSourceRef.current = null;
+    }
+    if (pollIntervalRef.current) {
+      clearInterval(pollIntervalRef.current);
+      pollIntervalRef.current = null;
+    }
+
     const isWf = workflowId.startsWith('wf-');
     const streamUrl = isWf
       ? `/api/scans/orchestrator/workflows/${workflowId}/stream`
@@ -162,7 +264,7 @@ export const ReconView: React.FC<ReconViewProps> = ({ onNavigate, showToast }) =
     eventSourceRef.current = es;
 
     // Fast polling fallback to guarantee progress and completion even if SSE drops
-    const pollInterval = setInterval(async () => {
+    pollIntervalRef.current = setInterval(async () => {
       try {
         const url = isWf ? `/api/scans/orchestrator/workflows/${workflowId}` : `/api/scans/${workflowId}`;
         const res = await fetch(url);
@@ -178,19 +280,28 @@ export const ReconView: React.FC<ReconViewProps> = ({ onNavigate, showToast }) =
               setOrchestratorWorkflow(item);
             }
             if (TERMINAL_WORKFLOW_STATES.includes(item.overall_status || item.status)) {
-              clearInterval(pollInterval);
+              if (pollIntervalRef.current) {
+                clearInterval(pollIntervalRef.current);
+                pollIntervalRef.current = null;
+              }
               finalizeScan();
             }
           }
         }
       } catch (err) {}
-    }, 1000);
+    }, 1200);
 
     const finalizeScan = async () => {
-      clearInterval(pollInterval);
+      if (pollIntervalRef.current) {
+        clearInterval(pollIntervalRef.current);
+        pollIntervalRef.current = null;
+      }
       setScanning(false);
       setProgress(100);
-      es.close();
+      if (eventSourceRef.current) {
+        eventSourceRef.current.close();
+        eventSourceRef.current = null;
+      }
       if (isWf) {
         try {
           const wfRes = await fetch(`/api/scans/orchestrator/workflows/${workflowId}`);
@@ -503,6 +614,20 @@ export const ReconView: React.FC<ReconViewProps> = ({ onNavigate, showToast }) =
       if (!res.ok) {
         throw new Error(data.detail || 'Failed to record Letter of Authorization');
       }
+      if (data.authorization) {
+        setAuthStatus({
+          authorized: true,
+          authorization_id: data.authorization.id,
+          target_domain: data.authorization.target_domain,
+          permitted_scope: data.authorization.permitted_scope,
+        });
+      } else {
+        setAuthStatus({
+          authorized: true,
+          target_domain: trimmedTarget,
+          permitted_scope: explicitScope,
+        });
+      }
       setShowLoaModal(false);
       if (showToast) {
         showToast('success', 'Letter of Authorization Executed', `Target '${trimmedTarget}' verified for ${explicitScope} audit.`);
@@ -559,33 +684,6 @@ export const ReconView: React.FC<ReconViewProps> = ({ onNavigate, showToast }) =
 
         localStorage.setItem(STORAGE_KEY, scanId);
         attachWorkflowStream(scanId, target.trim());
-
-        // Fast polling fallback to guarantee completion even if SSE drops
-        const pollInterval = setInterval(async () => {
-          try {
-            const checkRes = await fetch(`/api/scans/${scanId}`);
-            if (checkRes.ok) {
-              const sc = await checkRes.json();
-              setProgress(sc.progress || 50);
-              if (sc.current_step) setStatusText(sc.current_step);
-              if (sc.status === 'completed' || sc.status === 'failed') {
-                clearInterval(pollInterval);
-                setScanning(false);
-                setProgress(100);
-                await loadFindingsForScan(scanId, target.trim());
-                fetch('/api/graph/build', {
-                  method: 'POST',
-                  headers: { 'Content-Type': 'application/json' },
-                  body: JSON.stringify({ scan_id: scanId, target_domain: target.trim() }),
-                }).catch(() => {});
-                if (showToast) showToast('success', 'Passive OSINT Complete', `Discovered assets for ${target.trim()}`);
-              }
-            }
-          } catch (e) {
-            clearInterval(pollInterval);
-          }
-        }, 1200);
-
       } catch (err: any) {
         if (showToast) showToast('error', 'Execution Error', err.message || 'Passive scan could not be started.');
         setScanning(false);
@@ -649,7 +747,7 @@ export const ReconView: React.FC<ReconViewProps> = ({ onNavigate, showToast }) =
     }
 
     const requestedScope = 'FULL_ACTIVE';
-    const requestedScanners = ['nmap', 'httpx', 'zap', 'trivy', 'nuclei'];
+    const requestedScanners = selectedScanners.length > 0 ? selectedScanners : ['nmap', 'httpx', 'zap', 'trivy', 'nuclei'];
 
     try {
       const res = await fetch('/api/scans/orchestrator/workflows', {
@@ -749,6 +847,16 @@ export const ReconView: React.FC<ReconViewProps> = ({ onNavigate, showToast }) =
               className="bg-boneLight border border-hairline hover:bg-ink hover:text-white text-ink px-3 py-1.5 text-xs font-mono font-semibold transition-colors cursor-pointer"
             >
               [ REFRESH ]
+            </button>
+
+            <button
+              type="button"
+              onClick={resetEntirePlatform}
+              className="bg-pureWhite border border-hairline hover:border-vermilion hover:bg-red-50 text-charcoal hover:text-vermilion px-3 py-1.5 text-xs font-mono font-bold transition-colors cursor-pointer flex items-center gap-1 shadow-xs"
+              title="Reset platform, clear all active tasks and unblock pipeline"
+            >
+              <span>↺</span>
+              <span>[ RESET / CLEAR TASKS ]</span>
             </button>
 
             <button
@@ -860,12 +968,12 @@ export const ReconView: React.FC<ReconViewProps> = ({ onNavigate, showToast }) =
               </div>
             </div>
 
-            {/* Scanner Badges */}
+            {/* Interactive Scanner Selection */}
             <div className="flex flex-col space-y-1.5 border-t lg:border-t-0 lg:border-l border-hairlineLight pt-3 lg:pt-0 lg:pl-6 text-[10px] font-mono">
               <span className="font-bold text-ink text-[11px] font-grotesk uppercase">
-                {reconMode === 'PASSIVE' ? 'PASSIVE INTELLIGENCE SOURCES (3/3)' : 'COORDINATED ACTIVE SCANNERS (5/5)'}
+                {reconMode === 'PASSIVE' ? 'PASSIVE INTELLIGENCE SOURCES (3/3)' : `COORDINATED ACTIVE SCANNERS (${selectedScanners.length}/5)`}
               </span>
-              <div className="flex flex-wrap gap-1.5">
+              <div className="flex flex-wrap items-center gap-1.5">
                 {reconMode === 'PASSIVE' ? (
                   <>
                     <span className="px-1.5 py-0.5 bg-signalGreenBg border border-signalGreen text-signalGreen font-bold text-[9px]">[✓ DNS DOH (A/AAAA/MX/NS/TXT)]</span>
@@ -874,11 +982,43 @@ export const ReconView: React.FC<ReconViewProps> = ({ onNavigate, showToast }) =
                   </>
                 ) : (
                   <>
-                    <span className="px-1.5 py-0.5 bg-boneLight border border-hairline text-ink font-bold text-[9px]">[✓ NMAP]</span>
-                    <span className="px-1.5 py-0.5 bg-boneLight border border-hairline text-ink font-bold text-[9px]">[✓ HTTPX]</span>
-                    <span className="px-1.5 py-0.5 bg-boneLight border border-hairline text-ink font-bold text-[9px]">[✓ OWASP ZAP]</span>
-                    <span className="px-1.5 py-0.5 bg-boneLight border border-hairline text-ink font-bold text-[9px]">[✓ TRIVY]</span>
-                    <span className="px-1.5 py-0.5 bg-boneLight border border-hairline text-ink font-bold text-[9px]">[✓ NUCLEI]</span>
+                    <button
+                      type="button"
+                      onClick={toggleAllScanners}
+                      className={`px-2 py-0.5 border text-[9px] font-bold font-mono transition-colors cursor-pointer ${
+                        selectedScanners.length === 5
+                          ? 'bg-signalGreenBg border-signalGreen text-signalGreen shadow-xs'
+                          : 'bg-boneLight border-hairline text-charcoal hover:text-ink'
+                      }`}
+                      title="Toggle All Scanners"
+                    >
+                      {selectedScanners.length === 5 ? '[✓ ALL]' : `[✓ ALL (${selectedScanners.length}/5)]`}
+                    </button>
+                    {[
+                      { id: 'nmap', label: 'NMAP' },
+                      { id: 'httpx', label: 'HTTPX' },
+                      { id: 'zap', label: 'OWASP ZAP' },
+                      { id: 'trivy', label: 'TRIVY' },
+                      { id: 'nuclei', label: 'NUCLEI' },
+                    ].map((sc) => {
+                      const isSel = selectedScanners.includes(sc.id);
+                      return (
+                        <button
+                          key={sc.id}
+                          type="button"
+                          onClick={() => toggleScanner(sc.id)}
+                          className={`px-2 py-0.5 border text-[9px] font-bold font-mono transition-colors cursor-pointer flex items-center gap-1 ${
+                            isSel
+                              ? 'bg-pureWhite border-signalGreen text-signalGreen shadow-xs font-bold'
+                              : 'bg-boneLight border-hairline text-pencil line-through hover:text-ink hover:no-underline'
+                          }`}
+                          title={`Click to ${isSel ? 'deselect' : 'select'} ${sc.label} scanner`}
+                        >
+                          <span>{isSel ? '✓' : '✗'}</span>
+                          <span>{sc.label}</span>
+                        </button>
+                      );
+                    })}
                   </>
                 )}
               </div>
@@ -1427,9 +1567,19 @@ export const ReconView: React.FC<ReconViewProps> = ({ onNavigate, showToast }) =
                     <label className="text-[10px] font-bold text-charcoal uppercase tracking-wider block">
                       1. TARGET PERIMETER DOMAIN / IP
                     </label>
-                    <div className="p-2 bg-pureWhite border border-hairline font-bold text-ink font-mono text-xs">
-                      {target || 'NOT SPECIFIED (PLEASE ENTER DOMAIN IN RECON BAR)'}
-                    </div>
+                    <input
+                      type="text"
+                      value={target}
+                      onChange={(e) => {
+                        const raw = e.target.value;
+                        const val = raw.trim().replace(/^https?:\/\//i, '').replace(/\/.*$/, '').replace(/:\d+$/, '').toLowerCase();
+                        setTarget(val || raw);
+                        localStorage.setItem('drishti_target_domain', val || raw);
+                        window.dispatchEvent(new CustomEvent('drishti_target_updated', { detail: val || raw }));
+                      }}
+                      placeholder="e.g. targetcompany.com, 127.0.0.1, or scanme.nmap.org"
+                      className="w-full p-2 bg-pureWhite border border-hairline font-mono text-xs text-ink focus:border-signalGreen focus:outline-none"
+                    />
                   </div>
 
                   <div className="space-y-1">

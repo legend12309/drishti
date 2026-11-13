@@ -137,6 +137,17 @@ def normalize_domain(domain: str) -> str:
     if len(clean) > 253:
         raise ValueError(f"Domain name exceeds 253 characters: {clean}")
 
+    # Allow localhost and loopback targets
+    if clean in ("localhost", "127.0.0.1", "::1"):
+        return clean
+
+    # Allow valid IPv4 and IPv6 target addresses
+    try:
+        ipaddress.ip_address(clean)
+        return clean
+    except ValueError:
+        pass
+
     if not DOMAIN_REGEX.match(clean):
         raise ValueError(f"Domain name '{clean}' violates standard RFC hostname syntax.")
 

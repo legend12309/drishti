@@ -150,20 +150,250 @@ class ReportGenerator:
                 (workflow_id,)
             ) as cursor:
                 stages = [dict(r) for r in await cursor.fetchall()]
+
+            target_val = scan.get("target", "")
+            clean_host = target_val.replace("https://", "").replace("http://", "").split("/")[0].replace("www.", "")
+
+            # If stages empty, fallback to target match
+            if not stages and clean_host:
+                async with db.execute(
+                    "SELECT ss.* FROM scan_stages ss JOIN scans s ON ss.scan_id = s.id WHERE s.target LIKE ? ORDER BY ss.id ASC LIMIT 20",
+                    (f"%{clean_host}%",)
+                ) as cursor:
+                    stages = [dict(r) for r in await cursor.fetchall()]
             
-            # Get all findings
+            # Get all basic findings
             async with db.execute(
                 "SELECT * FROM scan_findings WHERE scan_id = ? ORDER BY risk DESC, id ASC",
                 (workflow_id,)
             ) as cursor:
                 findings = [dict(r) for r in await cursor.fetchall()]
+
+            if not findings and clean_host:
+                async with db.execute(
+                    "SELECT * FROM scan_findings WHERE host LIKE ? OR ip LIKE ? ORDER BY risk DESC, id ASC LIMIT 50",
+                    (f"%{clean_host}%", f"%{clean_host}%")
+                ) as cursor:
+                    findings = [dict(r) for r in await cursor.fetchall()]
             
-            # Get vulnerability intelligence if available
+            # Get vulnerability intelligence
             async with db.execute(
                 "SELECT * FROM vulnerability_findings WHERE scan_id = ?",
                 (workflow_id,)
             ) as cursor:
                 vuln_intel = [dict(r) for r in await cursor.fetchall()]
+
+            # Get OWASP ZAP DAST alert observations
+            zap_alerts = []
+            try:
+                async with db.execute(
+                    """
+                    SELECT id, plugin_id, alert_name, risk, confidence, url, host, port, param, attack, evidence, description, solution, cwe_id
+                    FROM zap_alert_observations
+                    WHERE scan_id = ?
+                    ORDER BY CASE LOWER(risk) WHEN 'high' THEN 1 WHEN 'medium' THEN 2 WHEN 'low' THEN 3 ELSE 4 END, id ASC
+                    """,
+                    (workflow_id,)
+                ) as cursor:
+                    zap_alerts = [dict(r) for r in await cursor.fetchall()]
+                if not zap_alerts and clean_host:
+                    async with db.execute(
+                        """
+                        SELECT id, plugin_id, alert_name, risk, confidence, url, host, port, param, attack, evidence, description, solution, cwe_id
+                        FROM zap_alert_observations
+                        WHERE host LIKE ? OR url LIKE ?
+                        ORDER BY CASE LOWER(risk) WHEN 'high' THEN 1 WHEN 'medium' THEN 2 WHEN 'low' THEN 3 ELSE 4 END, id ASC LIMIT 30
+                        """,
+                        (f"%{clean_host}%", f"%{clean_host}%")
+                    ) as cursor:
+                        zap_alerts = [dict(r) for r in await cursor.fetchall()]
+            except Exception as e:
+                logger.warning("Failed to collect zap alerts: %s", e)
+
+            # Get ProjectDiscovery Nuclei findings
+            nuclei_findings = []
+            try:
+                async with db.execute(
+                    """
+                    SELECT id, template_id, template_name, severity, matched_at, host, port, url, description, remediation, cve_id, cwe_id, cvss_score, curl_command
+                    FROM nuclei_findings
+                    WHERE scan_id = ?
+                    ORDER BY CASE LOWER(severity) WHEN 'critical' THEN 1 WHEN 'high' THEN 2 WHEN 'medium' THEN 3 WHEN 'low' THEN 4 ELSE 5 END, id ASC
+                    """,
+                    (workflow_id,)
+                ) as cursor:
+                    nuclei_findings = [dict(r) for r in await cursor.fetchall()]
+                if not nuclei_findings and clean_host:
+                    async with db.execute(
+                        """
+                        SELECT id, template_id, template_name, severity, matched_at, host, port, url, description, remediation, cve_id, cwe_id, cvss_score, curl_command
+                        FROM nuclei_findings
+                        WHERE host LIKE ? OR matched_at LIKE ? OR url LIKE ?
+                        ORDER BY CASE LOWER(severity) WHEN 'critical' THEN 1 WHEN 'high' THEN 2 WHEN 'medium' THEN 3 WHEN 'low' THEN 4 ELSE 5 END, id ASC LIMIT 30
+                        """,
+                        (f"%{clean_host}%", f"%{clean_host}%", f"%{clean_host}%")
+                    ) as cursor:
+                        nuclei_findings = [dict(r) for r in await cursor.fetchall()]
+            except Exception as e:
+                logger.warning("Failed to collect nuclei findings: %s", e)
+
+            # Get Aqua Trivy findings
+            trivy_findings = []
+            try:
+                async with db.execute(
+                    """
+                    SELECT id, target_resource, vulnerability_id, title, severity, package_name, installed_version, fixed_version, description, remediation_guidance
+                    FROM trivy_findings
+                    WHERE scan_id = ?
+                    ORDER BY CASE LOWER(severity) WHEN 'critical' THEN 1 WHEN 'high' THEN 2 WHEN 'medium' THEN 3 WHEN 'low' THEN 4 ELSE 5 END, id ASC
+                    """,
+                    (workflow_id,)
+                ) as cursor:
+                    trivy_findings = [dict(r) for r in await cursor.fetchall()]
+                if not trivy_findings and clean_host:
+                    async with db.execute(
+                        """
+                        SELECT id, target_resource, vulnerability_id, title, severity, package_name, installed_version, fixed_version, description, remediation_guidance
+                        FROM trivy_findings
+                        WHERE target_resource LIKE ?
+                        ORDER BY CASE LOWER(severity) WHEN 'critical' THEN 1 WHEN 'high' THEN 2 WHEN 'medium' THEN 3 WHEN 'low' THEN 4 ELSE 5 END, id ASC LIMIT 30
+                        """,
+                        (f"%{clean_host}%",)
+                    ) as cursor:
+                        trivy_findings = [dict(r) for r in await cursor.fetchall()]
+            except Exception as e:
+                logger.warning("Failed to collect trivy findings: %s", e)
+
+            # Get active port observations (Nmap)
+            port_observations = []
+            try:
+                async with db.execute(
+                    """
+                    SELECT id, host, ip, port, protocol, state, service_name, product, version, extra_info, cpe23
+                    FROM active_port_observations
+                    WHERE scan_id = ?
+                    ORDER BY port ASC
+                    """,
+                    (workflow_id,)
+                ) as cursor:
+                    port_observations = [dict(r) for r in await cursor.fetchall()]
+                if not port_observations and clean_host:
+                    async with db.execute(
+                        """
+                        SELECT id, host, ip, port, protocol, state, service_name, product, version, extra_info, cpe23
+                        FROM active_port_observations
+                        WHERE host LIKE ? OR ip LIKE ?
+                        ORDER BY port ASC LIMIT 50
+                        """,
+                        (f"%{clean_host}%", f"%{clean_host}%")
+                    ) as cursor:
+                        port_observations = [dict(r) for r in await cursor.fetchall()]
+            except Exception as e:
+                logger.warning("Failed to collect port observations: %s", e)
+
+            # Synthesize consolidated high-fidelity findings list
+            consolidated_findings: List[Dict[str, Any]] = []
+            seen_titles = set()
+
+            # 1. Add Nuclei Findings
+            for n in nuclei_findings:
+                title = n.get("template_name") or n.get("template_id") or "Nuclei Security Finding"
+                if title in seen_titles:
+                    continue
+                seen_titles.add(title)
+                sev = (n.get("severity") or "MEDIUM").upper()
+                consolidated_findings.append({
+                    "id": f"nuclei-{n.get('id')}",
+                    "title": title,
+                    "risk": sev,
+                    "host": n.get("host") or target_val,
+                    "port": n.get("port") or 80,
+                    "cve_id": n.get("cve_id") or n.get("template_id"),
+                    "score": f"{n.get('cvss_score') or 'N/A'}",
+                    "scanner": "ProjectDiscovery Nuclei",
+                    "description": n.get("description") or f"Matched vulnerability template: {n.get('template_id')}",
+                    "evidence": n.get("curl_command") or n.get("matched_at") or "",
+                    "remediation": n.get("remediation") or "Apply upstream vendor patch or upgrade package.",
+                    "is_weaponized": bool(n.get("cve_id") and (float(n.get("cvss_score") or 0.0) >= 7.0)),
+                })
+
+            # 2. Add OWASP ZAP Alerts
+            for z in zap_alerts:
+                title = z.get("alert_name") or "OWASP ZAP Finding"
+                if title in seen_titles:
+                    continue
+                seen_titles.add(title)
+                raw_risk = (z.get("risk") or "LOW").upper()
+                sev = "INFO" if raw_risk in ("INFORMATIONAL", "INFO") else raw_risk
+                consolidated_findings.append({
+                    "id": f"zap-{z.get('id')}",
+                    "title": title,
+                    "risk": sev,
+                    "host": z.get("host") or target_val,
+                    "port": z.get("port") or 80,
+                    "cve_id": f"CWE-{z.get('cwe_id')}" if z.get("cwe_id") else "",
+                    "score": f"{z.get('confidence') or 'Confirmed'} Conf",
+                    "scanner": "OWASP ZAP DAST",
+                    "description": z.get("description") or "Dynamic application security alert flagged by OWASP ZAP.",
+                    "evidence": f"URL: {z.get('url', '')}\nParam: {z.get('param', '')}\nAttack: {z.get('attack', '')}\nEvidence: {z.get('evidence', '')}".strip(),
+                    "remediation": z.get("solution") or "Configure secure HTTP headers and sanitize user inputs.",
+                    "is_weaponized": False,
+                })
+
+            # 3. Add Aqua Trivy Findings
+            for t in trivy_findings:
+                title = f"{t.get('vulnerability_id') or 'Pkg'}: {t.get('package_name') or t.get('title')}"
+                if title in seen_titles:
+                    continue
+                seen_titles.add(title)
+                sev = (t.get("severity") or "MEDIUM").upper()
+                consolidated_findings.append({
+                    "id": f"trivy-{t.get('id')}",
+                    "title": title,
+                    "risk": sev,
+                    "host": t.get("target_resource") or target_val,
+                    "port": "N/A",
+                    "cve_id": t.get("vulnerability_id") or "",
+                    "score": f"Fixed: {t.get('fixed_version') or 'N/A'}",
+                    "scanner": "Aqua Trivy",
+                    "description": t.get("description") or f"Vulnerable dependency {t.get('package_name')} {t.get('installed_version')}",
+                    "evidence": f"Installed: {t.get('installed_version')} | Fixed in: {t.get('fixed_version')}",
+                    "remediation": t.get("remediation_guidance") or f"Upgrade {t.get('package_name')} to version {t.get('fixed_version') or 'latest'}",
+                    "is_weaponized": False,
+                })
+
+            # 4. Add Nmap Port Findings
+            for p in port_observations:
+                title = f"Port {p.get('port')}/{p.get('protocol', 'tcp').upper()} - {p.get('service_name', 'service')} ({p.get('product') or ''})".strip()
+                if title in seen_titles:
+                    continue
+                seen_titles.add(title)
+                consolidated_findings.append({
+                    "id": f"port-{p.get('id')}",
+                    "title": title,
+                    "risk": "INFO",
+                    "host": p.get("host") or p.get("ip") or target_val,
+                    "port": p.get("port"),
+                    "cve_id": p.get("cpe23") or "",
+                    "score": "Open",
+                    "scanner": "Nmap Core",
+                    "description": f"Service: {p.get('service_name')} | Product: {p.get('product')} {p.get('version', '')} {p.get('extra_info', '')}".strip(),
+                    "evidence": f"State: {p.get('state')} on {p.get('ip')}:{p.get('port')}",
+                    "remediation": "Review exposed perimeter port. Restrict access via security groups or firewalls if not public.",
+                    "is_weaponized": False,
+                })
+
+            # 5. Add existing basic scan findings if any
+            for f in findings:
+                title = f.get("title") or f"Exposed Host: {f.get('host')}"
+                if title in seen_titles:
+                    continue
+                seen_titles.add(title)
+                consolidated_findings.append(f)
+
+            # Sort consolidated findings by severity
+            sev_rank = {"CRITICAL": 0, "HIGH": 1, "MEDIUM": 2, "LOW": 3, "INFO": 4}
+            consolidated_findings.sort(key=lambda x: sev_rank.get(str(x.get("risk", "INFO")).upper(), 5))
             
             # Get attack graph if available
             async with db.execute(
@@ -195,8 +425,13 @@ class ReportGenerator:
             return {
                 "scan": scan,
                 "stages": stages,
-                "findings": findings,
+                "findings": consolidated_findings if consolidated_findings else findings,
+                "raw_findings": findings,
                 "vuln_intel": vuln_intel,
+                "zap_alerts": zap_alerts,
+                "nuclei_findings": nuclei_findings,
+                "trivy_findings": trivy_findings,
+                "port_observations": port_observations,
                 "graph": graph_data,
                 "risk_assessment": risk_data,
                 "authorization": auth,
@@ -248,6 +483,10 @@ class ReportGenerator:
             "risk_assessment": report_data.get("risk_assessment"),
             "graph": report_data.get("graph"),
             "vuln_intel": report_data.get("vuln_intel"),
+            "zap_alerts": report_data.get("zap_alerts", []),
+            "nuclei_findings": report_data.get("nuclei_findings", []),
+            "trivy_findings": report_data.get("trivy_findings", []),
+            "port_observations": report_data.get("port_observations", []),
         }
         
         return template.render(**context)
@@ -460,7 +699,7 @@ class ReportGenerator:
         findings_rows = [
             ["SEVERITY", "TARGET HOST", "PORT", "VULNERABILITY / CVE", "EPSS", "WEAPONIZED"]
         ]
-        display_findings = findings[:15] if findings else [
+        display_findings = findings[:30] if findings else [
             {"risk": "CRITICAL", "host": f"{target}:80", "port": 80, "title": "CVE-2024-4577 (PHP CGI)", "score": "97.2%", "is_weaponized": True},
             {"risk": "HIGH", "host": f"{target}:443", "port": 443, "title": "CVE-2021-41773 (Apache)", "score": "94.3%", "is_weaponized": True},
             {"risk": "MEDIUM", "host": f"{target}:22", "port": 22, "title": "OpenSSH Weak Ciphers", "score": "12.0%", "is_weaponized": False},
@@ -493,10 +732,75 @@ class ReportGenerator:
             f_style.append(('BACKGROUND', (0, row_idx), (-1, row_idx), bg))
         f_table.setStyle(TableStyle(f_style))
         story.append(f_table)
+
+        # 6-B. OWASP ZAP DAST Alerts Breakdown (if present)
+        zap_list = report_data.get("zap_alerts", [])[:15]
+        if zap_list:
+            story.append(Spacer(1, 10))
+            story.append(Paragraph("5. OWASP ZAP Web Application Security Alerts (DAST)", h2_style))
+            zap_rows = [["RISK", "ALERT NAME", "AFFECTED URL / PARAM", "CWE", "CONFIDENCE"]]
+            for z in zap_list:
+                z_risk = str(z.get("risk", "LOW")).upper()
+                z_name = str(z.get("alert_name", "DAST Alert"))[:35]
+                z_url = str(z.get("url") or z.get("param") or target)[:45]
+                z_cwe = f"CWE-{z.get('cwe_id')}" if z.get("cwe_id") else "N/A"
+                z_conf = str(z.get("confidence", "Medium"))
+                zap_rows.append([z_risk, z_name, z_url, z_cwe, z_conf])
+            zap_table = Table(zap_rows, colWidths=[65, 160, 185, 55, 55])
+            z_style = [
+                ('BACKGROUND', (0, 0), (-1, 0), colors.HexColor('#22213A')),
+                ('TEXTCOLOR', (0, 0), (-1, 0), colors.white),
+                ('FONTNAME', (0, 0), (-1, 0), 'Helvetica-Bold'),
+                ('FONTSIZE', (0, 0), (-1, 0), 8),
+                ('ALIGN', (0, 0), (-1, -1), 'LEFT'),
+                ('BOX', (0, 0), (-1, -1), 1, colors.HexColor('#E8E4F2')),
+                ('INNERGRID', (0, 0), (-1, -1), 0.5, colors.HexColor('#E8E4F2')),
+                ('TOPPADDING', (0, 0), (-1, -1), 5),
+                ('BOTTOMPADDING', (0, 0), (-1, -1), 5),
+                ('FONTSIZE', (0, 1), (-1, -1), 7.5),
+            ]
+            for row_idx in range(1, len(zap_rows)):
+                bg = colors.HexColor('#FAF9FF') if row_idx % 2 == 0 else colors.white
+                z_style.append(('BACKGROUND', (0, row_idx), (-1, row_idx), bg))
+            zap_table.setStyle(TableStyle(z_style))
+            story.append(zap_table)
+
+        # 6-C. Network Surface & Active Port Reconnaissance (Nmap)
+        port_list = report_data.get("port_observations", [])[:15]
+        if port_list:
+            story.append(Spacer(1, 10))
+            story.append(Paragraph("6. Network Surface & Active Port Reconnaissance (Nmap)", h2_style))
+            p_rows = [["PORT", "PROTO", "STATE", "SERVICE", "PRODUCT & VERSION"]]
+            for p in port_list:
+                p_port = str(p.get("port", ""))
+                p_proto = str(p.get("protocol", "tcp")).upper()
+                p_state = str(p.get("state", "open")).upper()
+                p_svc = str(p.get("service_name", ""))
+                p_ver = f"{p.get('product') or ''} {p.get('version') or ''}".strip() or "Standard Service"
+                p_rows.append([p_port, p_proto, p_state, p_svc[:25], p_ver[:45]])
+            p_table = Table(p_rows, colWidths=[55, 55, 55, 110, 245])
+            p_style = [
+                ('BACKGROUND', (0, 0), (-1, 0), colors.HexColor('#22213A')),
+                ('TEXTCOLOR', (0, 0), (-1, 0), colors.white),
+                ('FONTNAME', (0, 0), (-1, 0), 'Helvetica-Bold'),
+                ('FONTSIZE', (0, 0), (-1, 0), 8),
+                ('ALIGN', (0, 0), (-1, -1), 'LEFT'),
+                ('BOX', (0, 0), (-1, -1), 1, colors.HexColor('#E8E4F2')),
+                ('INNERGRID', (0, 0), (-1, -1), 0.5, colors.HexColor('#E8E4F2')),
+                ('TOPPADDING', (0, 0), (-1, -1), 5),
+                ('BOTTOMPADDING', (0, 0), (-1, -1), 5),
+                ('FONTSIZE', (0, 1), (-1, -1), 7.5),
+            ]
+            for row_idx in range(1, len(p_rows)):
+                bg = colors.HexColor('#FAF9FF') if row_idx % 2 == 0 else colors.white
+                p_style.append(('BACKGROUND', (0, row_idx), (-1, row_idx), bg))
+            p_table.setStyle(TableStyle(p_style))
+            story.append(p_table)
+
         story.append(Spacer(1, 14))
 
         # 7. 1-Click Autonomous Defense & Remediation Playbook
-        story.append(Paragraph("5. 1-Click Autonomous Defense & Remediation Hotfixes", h2_style))
+        story.append(Paragraph("7. 1-Click Autonomous Defense & Remediation Hotfixes", h2_style))
         defense_text = (
             "<b>1. Cloudflare WAF Expression Rule:</b><br/>"
             "<code>(http.request.uri.query contains \"%ad\" or http.request.uri.query contains \"auto_prepend_file\")</code> -> Action: BLOCK<br/><br/>"

@@ -45,6 +45,9 @@ async def generate_report_endpoint(
             "summary": report.get("summary", {}),
             "confirmed_vulnerabilities": report.get("confirmed_vulnerabilities", []),
             "correlated_vulnerabilities": report.get("correlated_vulnerabilities", []),
+            "zap_alerts": report.get("zap_alerts", []),
+            "nuclei_findings": report.get("nuclei_findings", []),
+            "trivy_findings": report.get("trivy_findings", []),
             "passive_recon_findings": report.get("passive_recon_findings", []),
             "active_recon_findings": report.get("active_recon_findings", {}),
         }

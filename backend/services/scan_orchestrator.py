@@ -252,6 +252,57 @@ class UnifiedScanOrchestrator:
         await broadcast_workflow_event(workflow_id, "workflow_cancelled", {"workflow_id": workflow_id})
         return True
 
+    async def reset_all_workflows(self) -> int:
+        """
+        Global platform reset:
+        Cancels all in-memory active workflows, aborts subprocesses, marks all queued/running
+        scans and stages as cancelled in the database, clears task tracking and subscriber queues,
+        and completely unblocks the execution pipeline.
+        """
+        cancelled_count = 0
+        active_ids = list(_active_workflows.keys())
+        for wf_id in active_ids:
+            try:
+                await self.cancel_workflow(wf_id)
+                cancelled_count += 1
+            except Exception as e:
+                logger.warning(f"Error cancelling active workflow {wf_id} during global reset: {e}")
+
+        # Update any leftover active/queued/running scans in the database
+        await db_queue.execute_write(
+            """
+            UPDATE scans
+            SET status = 'cancelled',
+                current_step = 'Platform reset by operator',
+                updated_at = CURRENT_TIMESTAMP
+            WHERE status IN ('queued', 'running', 'pending', 'validating')
+            """
+        )
+
+        await db_queue.execute_write(
+            """
+            UPDATE scan_stages
+            SET status = 'cancelled',
+                error_message = 'Platform reset by operator',
+                completed_at = CURRENT_TIMESTAMP
+            WHERE status IN ('queued', 'running', 'validating')
+            """
+        )
+
+        # Notify and flush all subscribers
+        for wf_id, subs in list(_workflow_subscribers.items()):
+            for q in list(subs):
+                try:
+                    q.put_nowait({"type": "workflow_cancelled", "data": {"workflow_id": wf_id, "reset": True}})
+                except Exception:
+                    pass
+        _workflow_subscribers.clear()
+        _active_workflows.clear()
+        _workflow_cancellations.clear()
+
+        logger.info(f"[DRISHTI-RESET] Enclave reset complete. Cancelled {cancelled_count} active tasks.")
+        return cancelled_count
+
     async def _execute_workflow_pipeline(
         self,
         workflow_id: str,

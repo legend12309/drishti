@@ -11,6 +11,7 @@ interface TopUtilityBarProps {
   onNavigateToSettings: () => void;
   onCreateScan?: () => void;
   onNavigateToIntel?: () => void;
+  showToast?: (type: 'success' | 'warning' | 'error' | 'info', title: string, detail?: string) => void;
 }
 
 export const TopUtilityBar: React.FC<TopUtilityBarProps> = ({
@@ -21,6 +22,7 @@ export const TopUtilityBar: React.FC<TopUtilityBarProps> = ({
   onOpenAttestation,
   onCreateScan,
   onNavigateToIntel,
+  showToast,
 }) => {
   const [utcTime, setUtcTime] = useState<string>('');
   const [syntheticActive, setSyntheticActive] = useState<boolean>(false);
@@ -28,6 +30,28 @@ export const TopUtilityBar: React.FC<TopUtilityBarProps> = ({
   const [pipelineResult, setPipelineResult] = useState<string | null>(null);
   const [isEditingTarget, setIsEditingTarget] = useState<boolean>(false);
   const [targetInput, setTargetInput] = useState<string>('');
+  const [resetting, setResetting] = useState<boolean>(false);
+
+  const handleGlobalReset = async () => {
+    if (resetting) return;
+    setResetting(true);
+    try {
+      const res = await fetch('/api/scans/reset', { method: 'POST' });
+      if (res.ok) {
+        localStorage.removeItem('drishti_active_scan_id');
+        window.dispatchEvent(new CustomEvent('drishti_platform_reset'));
+        if (showToast) {
+          showToast('success', 'Platform Reset Complete', 'All active tasks cleared & pipeline returned to clean state.');
+        }
+      } else {
+        if (showToast) showToast('error', 'Reset Failed', 'Server returned error status.');
+      }
+    } catch (e: any) {
+      if (showToast) showToast('error', 'Reset Error', e.message || 'Could not reset platform.');
+    } finally {
+      setResetting(false);
+    }
+  };
 
   useEffect(() => {
     const handleFallbackEvent = (e: any) => {
@@ -188,8 +212,18 @@ export const TopUtilityBar: React.FC<TopUtilityBarProps> = ({
         </span>
       </div>
 
-      {/* 3. Right: Telemetry, CLI & Operator Credentials */}
-      <div className="flex items-center space-x-2.5 shrink-0 text-xs">
+      {/* 3. Right: Telemetry, CLI, Global Reset & Operator Credentials */}
+      <div className="flex items-center space-x-2 shrink-0 text-xs">
+        <button
+          onClick={handleGlobalReset}
+          disabled={resetting}
+          className="border border-hairline hover:border-vermilion bg-boneLight hover:bg-red-50 text-charcoal hover:text-vermilion px-2.5 py-1 font-mono font-bold text-[10px] cursor-pointer active:scale-95 transition-all flex items-center space-x-1 shadow-xs"
+          title="Reset entire application: aborts active tasks, clears queues, unblocks pipeline"
+        >
+          <span className={`text-[11px] ${resetting ? 'animate-spin' : ''}`}>↺</span>
+          <span className="hidden sm:inline">[ RESET SYSTEM ]</span>
+        </button>
+
         <button
           onClick={onOpenCommandPalette}
           className="border border-hairline bg-boneLight hover:bg-boneDark px-2.5 py-1 text-charcoal hover:text-ink font-semibold cursor-pointer text-[11px] active:scale-95 transition-all duration-150 flex items-center space-x-1"

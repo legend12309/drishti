@@ -8,6 +8,7 @@ import asyncio
 from datetime import datetime, timezone
 import json
 import re
+from urllib.parse import urlparse
 from typing import Any, Dict, List, Optional
 from fastapi import APIRouter, Header, HTTPException, Query, Request, status
 from fastapi.responses import StreamingResponse
@@ -64,6 +65,37 @@ class CreateScanRequest(BaseModel):
 @router.post("", status_code=status.HTTP_201_CREATED)
 async def start_scan(payload: CreateScanRequest):
     """Creates and starts a new reconnaissance scan for an authorized target."""
+    raw_target = payload.target.strip()
+
+    # SSRF Protection: Reject scans targeting URL paths, internal service ports, or cloud metadata
+    try:
+        parsed = urlparse(raw_target if "://" in raw_target else f"http://{raw_target}")
+        hostname = (parsed.hostname or "").lower()
+        if parsed.path and parsed.path not in ("", "/"):
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=f"Scan target cannot contain URL paths ('{parsed.path}'). Enter a bare domain or IP."
+            )
+        if parsed.port and parsed.port not in (80, 443) and hostname in ("localhost", "127.0.0.1", "::1"):
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Scanning internal loopback services is restricted by SSRF protection."
+            )
+        if hostname in ("169.254.169.254", "metadata.google.internal") or hostname.startswith("169.254."):
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Targeting cloud metadata services is strictly forbidden (SSRF protection)."
+            )
+        if hostname in ("localhost", "127.0.0.1", "::1") and not payload.authorization_id:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail=f"Scanning loopback target '{hostname}' without explicit authorization ID is blocked (SSRF protection)."
+            )
+    except HTTPException:
+        raise
+    except Exception:
+        pass
+
     target = payload.target.strip().lower()
     if not is_domain_permitted(target):
         raise HTTPException(
@@ -591,6 +623,25 @@ async def cancel_unified_workflow(workflow_id: str):
     }
 
 
+@router.post("/reset")
+@router.post("/orchestrator/reset")
+async def reset_enclave_pipeline():
+    """
+    Operator emergency reset endpoint:
+    Aborts all active, running, or queued scan workflows, terminates orphaned scanner subprocesses,
+    clears subscriber queues, and resets the multi-engine pipeline to an idle, clean state.
+    """
+    try:
+        cancelled_count = await scan_orchestrator.reset_all_workflows()
+        return {
+            "status": "success",
+            "message": "Enclave reset successfully. All active workflows and previous tasks cleared.",
+            "cancelled_count": cancelled_count,
+        }
+    except Exception as ex:
+        raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail=str(ex))
+
+
 @router.get("/orchestrator/workflows/{workflow_id}/stream")
 async def stream_workflow_progress(workflow_id: str, request: Request):
     """SSE endpoint for streaming real-time workflow state and stage transitions."""
@@ -621,11 +672,13 @@ async def stream_workflow_progress(workflow_id: str, request: Request):
                 if await request.is_disconnected():
                     break
                 try:
-                    event = await asyncio.wait_for(queue.get(), timeout=1.5)
+                    event = await asyncio.wait_for(queue.get(), timeout=2.0)
                     yield f"data: {json.dumps(event, default=str)}\n\n"
                     if event.get("type") in ("workflow_completed", "workflow_failed", "workflow_cancelled"):
                         break
                 except asyncio.TimeoutError:
+                    # Send lightweight heartbeat comment to keep HTTP connection alive and prevent browser timeouts
+                    yield ": ping\n\n"
                     current_st = await scan_orchestrator.get_workflow_status(workflow_id)
                     if current_st and current_st.overall_status in (
                         WorkflowExecutionState.COMPLETED,
