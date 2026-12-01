@@ -1088,12 +1088,13 @@ export const LoginView: React.FC<LoginViewProps> = ({
     });
     setBootProgress(50);
 
-    // 2. Smooth, cinematic eyelid closure (0.85s duration)
+    // 2. Slow, cinematic eyelid closure (2000ms ease-in-out so it closes smoothly at an even pace)
     const top = eyelidTopRef.current;
     const bottom = eyelidBottomRef.current;
     if (top && bottom) {
-      top.style.transition = 'transform 0.85s cubic-bezier(0.4, 0.0, 0.2, 1)';
-      bottom.style.transition = 'transform 0.85s cubic-bezier(0.4, 0.0, 0.2, 1)';
+      top.style.transition = 'transform 2000ms cubic-bezier(0.65, 0, 0.35, 1)';
+      bottom.style.transition = 'transform 2000ms cubic-bezier(0.65, 0, 0.35, 1)';
+      void top.offsetHeight;
       top.style.transform = 'translateY(0%)';
       bottom.style.transform = 'translateY(0%)';
     }
@@ -1102,7 +1103,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
     physicsRef.current.targetPupilR = 14;
     physicsRef.current.currentPupilR = 14;
 
-    // 3. While the eye is fully shut in darkness (at 950ms), transform to glowing BLUE EYE
+    // 3. While the eye is fully shut in darkness (at 2100ms), transform to glowing BLUE EYE
     const tClose = setTimeout(() => {
       physicsRef.current.colorMorph = 1.0;
       setEyeColorProgress(1.0);
@@ -1121,7 +1122,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
         className: 'text-center text-[9px] tracking-[0.15em] text-[#00E5FF] bg-[#00E5FF]/10 py-0.5 border border-[#00E5FF]/40 font-bold min-h-[14px] rounded-sm',
       });
       setIsSuccess(true);
-    }, 950);
+    }, 2100);
 
     // 4. Slow-motion cinematic eyelid opening (2000ms duration) dramatically revealing the Blue Eye
     const tOpen = setTimeout(() => {
@@ -1152,9 +1153,9 @@ export const LoginView: React.FC<LoginViewProps> = ({
         }
       };
       requestAnimationFrame(dilateStep);
-    }, 1400);
+    }, 2450);
 
-    // 5. At 3100ms (eyelids fully parted), unlock gaze so Blue Eye dynamically looks around
+    // 5. At 4150ms (eyelids fully parted), unlock gaze so Blue Eye dynamically looks around
     const tLookAround = setTimeout(() => {
       physicsRef.current.lockGazeToCenter = false;
       const p = physicsRef.current;
@@ -1165,16 +1166,16 @@ export const LoginView: React.FC<LoginViewProps> = ({
       p.saccadeStartTime = performance.now();
       p.saccadeDuration = 60;
       p.isSaccading = true;
-    }, 3100);
+    }, 4150);
 
-    // 6. At 4400ms: Blinding white optic flash initiates as Blue Eye shines
+    // 6. At 5450ms: Blinding white optic flash initiates as Blue Eye shines
     const tFlash = setTimeout(() => {
       setIsEntering(true);
       isEnteringRef.current = true;
       setFlashOpacity(1); // Blinding Optic White (#F8FAFC)
-    }, 4400);
+    }, 5450);
 
-    // 7. At 4950ms: Complete transition into the main cockpit software as the flash blooms
+    // 7. At 6000ms: Complete transition into the main cockpit software as the flash blooms
     const tComplete = setTimeout(() => {
       const op: OperatorProfile = {
         id: 'local-operator-dev',

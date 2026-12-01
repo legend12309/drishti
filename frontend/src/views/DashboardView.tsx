@@ -122,10 +122,17 @@ export const DashboardView: React.FC<DashboardViewProps> = ({ health, onNavigate
       const res = await fetch('/api/scans', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ target: trimmed, scope: 'FULL_PASSIVE' }),
+        body: JSON.stringify({ target: trimmed, scope: 'PASSIVE_OSINT' }),
       });
-      const data = await res.json();
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        throw new Error(data.detail || `Backend returned HTTP ${res.status}`);
+      }
       const scanId = data.scan_id || data.id;
+
+      if (!scanId) {
+        throw new Error('Backend did not return a valid scan_id.');
+      }
 
       if (scanId) {
         localStorage.setItem('drishti_active_scan_id', scanId);
@@ -368,8 +375,8 @@ export const DashboardView: React.FC<DashboardViewProps> = ({ health, onNavigate
           {/* Central Command Row: Target Input + 3 Tactical Instrument Pods + Launch Button */}
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-center">
             
-            {/* Target Address Console (5 cols) */}
-            <div className="lg:col-span-5 space-y-2">
+            {/* Target Address Console (4 cols) */}
+            <div className="lg:col-span-4 space-y-2">
               <div className="flex items-center justify-between text-[10px] text-charcoal font-bold">
                 <span className="flex items-center gap-1.5 text-ink font-grotesk font-black uppercase tracking-wider">
                   <DoodleIcon name="target" className="w-3.5 h-3.5 text-vermilion" />
@@ -485,27 +492,27 @@ export const DashboardView: React.FC<DashboardViewProps> = ({ health, onNavigate
 
             </div>
 
-            {/* Launch Recon & Engine Swarm Action Pod (2 cols) */}
-            <div className="lg:col-span-2 flex flex-col justify-between gap-1.5">
+            {/* Launch Recon & Engine Swarm Action Pod (3 cols) */}
+            <div className="lg:col-span-3 flex flex-col justify-between gap-2">
               <button
                 type="button"
                 disabled={runningFullPipeline}
                 onClick={handleEngageAllEngines}
-                className={`w-full py-2 px-3 font-mono font-black text-xs uppercase tracking-wider border-2 border-hairline shadow-sm active:scale-[0.98] transition-all cursor-pointer flex items-center justify-center gap-1.5 text-center ${
+                className={`w-full py-2.5 px-3 font-mono font-black text-[11px] uppercase tracking-wider border-2 border-hairline shadow-sm active:scale-[0.98] transition-all cursor-pointer flex items-center justify-center gap-1.5 text-center whitespace-nowrap ${
                   runningFullPipeline
                     ? 'bg-amber-600 text-white animate-pulse cursor-wait'
                     : 'bg-signalGreen hover:bg-forestGreen text-white'
                 }`}
                 title="Runs Recon, Port Audit, CVE Matcher, Graph Synthesizer & WAF Compiler directly on target"
               >
-                <DoodleIcon name="spark" className="w-3.5 h-3.5 text-white" />
+                <DoodleIcon name="spark" className="w-3.5 h-3.5 text-white shrink-0" />
                 <span>{runningFullPipeline ? 'ENGINES ACTIVE...' : 'ENGAGE 6 ENGINES'}</span>
               </button>
 
               <button
                 type="button"
                 onClick={handleRunRecon}
-                className="w-full py-1.5 px-3 bg-boneLight hover:bg-boneDark text-ink font-mono font-bold text-[10px] uppercase tracking-wider border border-hairline active:scale-[0.98] transition-all cursor-pointer flex items-center justify-center gap-1.5 group text-center"
+                className="w-full py-2 px-3 bg-boneLight hover:bg-boneDark text-ink font-mono font-bold text-[10px] uppercase tracking-wider border border-hairline active:scale-[0.98] transition-all cursor-pointer flex items-center justify-center gap-1.5 group text-center whitespace-nowrap"
               >
                 <span>OPEN RECON CONSOLE</span>
                 <span className="group-hover:translate-x-0.5 transition-transform text-vermilion">➔</span>

@@ -527,9 +527,10 @@ export const ReconView: React.FC<ReconViewProps> = ({ onNavigate, showToast }) =
 
   // Load latest scan telemetry on mount
   useEffect(() => {
-    // On mount: restore active scan from localStorage and reconnect SSE
+    const isAutoStarting = localStorage.getItem('drishti_auto_start_recon') === 'true';
+    // On mount: restore active scan from localStorage unless navigating from Dashboard to start a fresh recon
     const savedScanId = localStorage.getItem(STORAGE_KEY);
-    if (savedScanId) {
+    if (savedScanId && !isAutoStarting) {
       setCurrentScanId(savedScanId);
       reconnectToWorkflow(savedScanId);
     }
@@ -825,18 +826,18 @@ export const ReconView: React.FC<ReconViewProps> = ({ onNavigate, showToast }) =
             </p>
           </div>
 
-          <div className="flex items-center space-x-2">
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
             {isCurrentScopeAuthorized ? (
-              <div className="flex items-center space-x-1.5 px-2.5 py-1 bg-signalGreenBg border border-signalGreen text-signalGreen text-[10px] font-bold">
-                <span className="w-1.5 h-1.5 bg-signalGreen animate-pulse"></span>
+              <div className="flex items-center space-x-1.5 px-2.5 py-1.5 bg-signalGreenBg border border-signalGreen text-signalGreen text-[10px] font-bold whitespace-nowrap shrink-0">
+                <span className="w-1.5 h-1.5 bg-signalGreen animate-pulse shrink-0"></span>
                 <span>{reconMode === 'PASSIVE' ? '[ PASSIVE SCOPE: INSTANT ]' : '[ ACTIVE SCOPE: LOA AUTHORIZED ]'}</span>
               </div>
             ) : (
               <button
                 onClick={() => setShowLoaModal(true)}
-                className="bg-vermilion hover:bg-crimson text-white border border-vermilion px-3 py-1.5 text-xs font-mono font-bold transition-colors shadow-xs cursor-pointer flex items-center space-x-1.5"
+                className="bg-vermilion hover:bg-crimson text-white border border-vermilion px-3 py-1.5 text-xs font-mono font-bold transition-colors shadow-xs cursor-pointer flex items-center space-x-1.5 whitespace-nowrap shrink-0"
               >
-                <span className="w-1.5 h-1.5 bg-white animate-ping"></span>
+                <span className="w-1.5 h-1.5 bg-white animate-ping shrink-0"></span>
                 <span>[ LETTER OF AUTHORIZATION (LOA) ]</span>
               </button>
             )}
@@ -844,7 +845,7 @@ export const ReconView: React.FC<ReconViewProps> = ({ onNavigate, showToast }) =
             <button
               onClick={fetchLatestScan}
               disabled={loading}
-              className="bg-boneLight border border-hairline hover:bg-ink hover:text-white text-ink px-3 py-1.5 text-xs font-mono font-semibold transition-colors cursor-pointer"
+              className="bg-boneLight border border-hairline hover:bg-ink hover:text-white text-ink px-3 py-1.5 text-xs font-mono font-semibold transition-colors cursor-pointer whitespace-nowrap shrink-0"
             >
               [ REFRESH ]
             </button>
@@ -852,7 +853,7 @@ export const ReconView: React.FC<ReconViewProps> = ({ onNavigate, showToast }) =
             <button
               type="button"
               onClick={resetEntirePlatform}
-              className="bg-pureWhite border border-hairline hover:border-vermilion hover:bg-red-50 text-charcoal hover:text-vermilion px-3 py-1.5 text-xs font-mono font-bold transition-colors cursor-pointer flex items-center gap-1 shadow-xs"
+              className="bg-pureWhite border border-hairline hover:border-vermilion hover:bg-red-50 text-charcoal hover:text-vermilion px-3 py-1.5 text-xs font-mono font-bold transition-colors cursor-pointer flex items-center gap-1 shadow-xs whitespace-nowrap shrink-0"
               title="Reset platform, clear all active tasks and unblock pipeline"
             >
               <span>↺</span>
@@ -862,13 +863,13 @@ export const ReconView: React.FC<ReconViewProps> = ({ onNavigate, showToast }) =
             <button
               onClick={startAutoRecon}
               disabled={scanning}
-              className={`disabled:opacity-50 text-white px-3.5 py-1.5 text-xs font-mono font-bold border border-hairline shadow-xs flex items-center space-x-1.5 transition-colors cursor-pointer ${
+              className={`disabled:opacity-50 text-white px-3.5 py-1.5 text-xs font-mono font-bold border border-hairline shadow-xs flex items-center space-x-1.5 transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
                 reconMode === 'PASSIVE'
                   ? 'bg-signalGreen hover:bg-forestGreen text-white'
                   : 'bg-vermilion hover:bg-crimson text-white'
               }`}
             >
-              <DoodleIcon name={reconMode === 'PASSIVE' ? 'globe' : 'spark'} className="w-4 h-4 text-white" />
+              <DoodleIcon name={reconMode === 'PASSIVE' ? 'globe' : 'spark'} className="w-4 h-4 text-white shrink-0" />
               <span>
                 {scanning
                   ? reconMode === 'PASSIVE'

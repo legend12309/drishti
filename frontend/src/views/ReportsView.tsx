@@ -59,27 +59,30 @@ export const ReportsView: React.FC<ReportsViewProps> = ({ onNavigate, showToast 
     return () => window.removeEventListener('drishti_target_updated', handleTargetUpdated);
   }, []);
 
-  // Fetch report list or generate for target on mount
+  // Fetch all stored reports AND latest synthesized dossier for the active target
   const fetchReports = useCallback(async () => {
     setLoading(true);
     try {
       const activeTarget = localStorage.getItem('drishti_target_domain') || targetDomain || 'iiit-bh.ac.in';
-      // Request latest report for current target
-      const res = await fetch(`/api/reports/latest?target=${encodeURIComponent(activeTarget)}`)
-        .then((r) => r.json())
-        .catch(() => null);
+      const [latestRes, listRes] = await Promise.all([
+        fetch(`/api/reports/latest?target=${encodeURIComponent(activeTarget)}`)
+          .then((r) => (r.ok ? r.json() : null))
+          .catch(() => null),
+        fetch('/api/reports')
+          .then((r) => (r.ok ? r.json() : { reports: [] }))
+          .catch(() => ({ reports: [] })),
+      ]);
 
-      if (res && res.content_text) {
-        setReports([res]);
-        setActiveReport(res);
-      } else {
-        // Fallback: list existing reports
-        const listRes = await fetch('/api/reports').then((r) => r.json()).catch(() => ({ reports: [] }));
-        const reportList = listRes.reports || [];
-        setReports(reportList);
-        if (reportList.length > 0) {
-          setActiveReport(reportList[0]);
-        }
+      const storedReports: TacticalReport[] = Array.isArray(listRes?.reports) ? listRes.reports : [];
+      const merged: TacticalReport[] = latestRes && latestRes.content_text
+        ? [latestRes, ...storedReports.filter((r) => r.id !== latestRes.id)]
+        : storedReports;
+
+      setReports(merged);
+      if (latestRes && latestRes.content_text) {
+        setActiveReport(latestRes);
+      } else if (merged.length > 0) {
+        setActiveReport(merged[0]);
       }
     } catch (err: any) {
       console.error('[DRISHTI-REPORTS] Failed to fetch reports:', err);
@@ -87,6 +90,24 @@ export const ReportsView: React.FC<ReportsViewProps> = ({ onNavigate, showToast 
       setLoading(false);
     }
   }, [targetDomain]);
+
+  // Select a report card and hydrate structured findings if loaded from /api/reports summary
+  const handleSelectReport = async (rpt: TacticalReport) => {
+    setActiveReport(rpt);
+    if (!rpt.summary && rpt.target) {
+      try {
+        const res = await fetch(`/api/reports/latest?target=${encodeURIComponent(rpt.target)}`);
+        if (res.ok) {
+          const full: TacticalReport = await res.json();
+          if (full && full.content_text) {
+            setActiveReport(full);
+          }
+        }
+      } catch {
+        // Keep plaintext dossier already selected
+      }
+    }
+  };
 
   useEffect(() => {
     fetchReports();
@@ -737,7 +758,7 @@ export const ReportsView: React.FC<ReportsViewProps> = ({ onNavigate, showToast 
                           ? 'border-vermilion bg-boneLight shadow-xs'
                           : 'border-hairline bg-pureWhite hover:border-ink'
                       }`}
-                      onClick={() => setActiveReport(rpt)}
+                      onClick={() => handleSelectReport(rpt)}
                     >
                       <div className="flex items-center justify-between text-[11px] font-bold">
                         <span className="text-ink">{rpt.target}</span>
@@ -748,7 +769,7 @@ export const ReportsView: React.FC<ReportsViewProps> = ({ onNavigate, showToast 
 
                       <div className="text-[9px] text-charcoal font-mono mt-1 space-y-0.5">
                         <div>ID: <strong className="text-ink">{rpt.id}</strong></div>
-                        <div>Size: <strong className="text-ink">{rpt.size_bytes} bytes</strong></div>
+                        <div>Size: <strong className="text-ink">{rpt.size_bytes ?? (rpt as any).file_size ?? (rpt.content_text?.length || 0)} bytes</strong></div>
                         <div>Generated: {new Date(rpt.created_at).toLocaleTimeString()} UTC</div>
                       </div>
 
@@ -756,7 +777,7 @@ export const ReportsView: React.FC<ReportsViewProps> = ({ onNavigate, showToast 
                         <button
                           onClick={(e) => {
                             e.stopPropagation();
-                            setActiveReport(rpt);
+                            handleSelectReport(rpt);
                           }}
                           className="px-2 py-0.5 text-[9px] font-bold bg-ink text-white hover:bg-charcoal cursor-pointer"
                         >

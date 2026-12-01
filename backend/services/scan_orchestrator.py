@@ -16,6 +16,7 @@ import json
 import logging
 import time
 from typing import Any, Dict, List, Optional, Set, Tuple
+import uuid
 
 from backend.db.database import get_db, db_queue
 from backend.services.authorizations import (
@@ -149,7 +150,8 @@ class UnifiedScanOrchestrator:
         if not is_valid:
             raise ValueError(f"Plan validation rejected: {'; '.join(errors)}")
 
-        workflow_id = f"wf-{int(time.time())}-{clean_target.replace('.', '-')[:16]}"
+        unique_suffix = uuid.uuid4().hex[:6]
+        workflow_id = f"wf-{int(time.time() * 1000)}-{unique_suffix}-{clean_target.replace('.', '-')[:12]}"
         cancel_event = asyncio.Event()
         _workflow_cancellations[workflow_id] = cancel_event
 
