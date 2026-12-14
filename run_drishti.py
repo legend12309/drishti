@@ -1,18 +1,20 @@
 """
-DRISHTI — Standalone Desktop Executable Entrypoint
-Launches the local air-gap security monolith and opens the native application window.
+DRISHTI — Standalone Desktop Application Entrypoint
+Launches the local security engine cleanly in windowed desktop mode (no console window)
+and shuts down automatically when the application window is closed.
 """
 
 import os
 import sys
 import time
+import socket
 import subprocess
 import threading
+import urllib.request
 import webbrowser
 from pathlib import Path
 
-# Set working directory to the script or executable's directory
-if getattr(sys, 'frozen', False):
+if getattr(sys, "frozen", False):
     APP_DIR = Path(sys.executable).parent
 else:
     APP_DIR = Path(__file__).resolve().parent
@@ -20,7 +22,16 @@ else:
 os.chdir(APP_DIR)
 sys.path.insert(0, str(APP_DIR))
 
-# Load .env
+# Ensure stdout/stderr are valid writable streams when running in windowed (console=False) mode
+DATA_LOG_DIR = Path(os.getenv("LOCALAPPDATA", str(APP_DIR))) / "DRISHTI"
+DATA_LOG_DIR.mkdir(parents=True, exist_ok=True)
+LOG_FILE = DATA_LOG_DIR / "drishti_app.log"
+
+if sys.stdout is None:
+    sys.stdout = open(LOG_FILE, "a", encoding="utf-8", buffering=1)
+if sys.stderr is None:
+    sys.stderr = open(LOG_FILE, "a", encoding="utf-8", buffering=1)
+
 from dotenv import load_dotenv
 load_dotenv(APP_DIR / ".env")
 load_dotenv()
@@ -28,62 +39,76 @@ load_dotenv()
 import uvicorn
 from backend.main import app
 
-def run_server():
-    """Runs uvicorn in a dedicated worker thread."""
-    config = uvicorn.Config(
-        app,
-        host="127.0.0.1",
-        port=8000,
-        log_level="warning",
-        access_log=False,
-    )
-    server = uvicorn.Server(config)
-    server.run()
 
-def open_desktop_window():
-    """Launches DRISHTI in a standalone borderless desktop window."""
-    time.sleep(1.5)
-    url = "http://127.0.0.1:8000"
+def find_free_port(start_port: int = 8000, max_tries: int = 20) -> int:
+    for p in range(start_port, start_port + max_tries):
+        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+            if s.connect_ex(("127.0.0.1", p)) != 0:
+                return p
+    return start_port
 
-    edge_paths = [
+
+def wait_for_server(port: int, timeout_s: float = 15.0) -> bool:
+    url = f"http://127.0.0.1:{port}/api/health"
+    deadline = time.time() + timeout_s
+    while time.time() < deadline:
+        try:
+            with urllib.request.urlopen(url, timeout=1.0) as resp:
+                if resp.status == 200:
+                    return True
+        except Exception:
+            time.sleep(0.2)
+    return False
+
+
+def find_app_browser() -> str | None:
+    candidates = [
         r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe",
         r"C:\Program Files\Microsoft\Edge\Application\msedge.exe",
-    ]
-    chrome_paths = [
         r"C:\Program Files\Google\Chrome\Application\chrome.exe",
         r"C:\Program Files (x86)\Google\Chrome\Application\chrome.exe",
         os.path.expandvars(r"%LOCALAPPDATA%\Google\Chrome\Application\chrome.exe"),
     ]
+    for path in candidates:
+        if os.path.exists(path):
+            return path
+    return None
 
-    for ep in edge_paths:
-        if os.path.exists(ep):
-            try:
-                subprocess.Popen([ep, f"--app={url}", "--window-size=1440,920"])
-                return
-            except Exception:
-                pass
-
-    for cp in chrome_paths:
-        if os.path.exists(cp):
-            try:
-                subprocess.Popen([cp, f"--app={url}", "--window-size=1440,920"])
-                return
-            except Exception:
-                pass
-
-    webbrowser.open(url)
 
 if __name__ == "__main__":
-    print("=" * 80)
-    print("      DRISHTI // SOVEREIGN CYBER DEFENSE PLATFORM")
-    print("      Air-Gap Monolith Desktop Suite v1.0.0")
-    print("=" * 80)
-    print("[+] Initializing local enclave storage...")
-    print("[+] Serving cockit at http://127.0.0.1:8000")
-    
-    # Start browser / desktop window launcher in background thread
-    launcher_thread = threading.Thread(target=open_desktop_window, daemon=True)
-    launcher_thread.start()
+    port = find_free_port(8000)
+    config = uvicorn.Config(
+        app,
+        host="127.0.0.1",
+        port=port,
+        log_level="warning",
+        access_log=False,
+    )
+    server = uvicorn.Server(config)
+    server_thread = threading.Thread(target=server.run, daemon=True)
+    server_thread.start()
 
-    # Run uvicorn on main thread
-    run_server()
+    wait_for_server(port)
+    url = f"http://127.0.0.1:{port}"
+    browser_exe = find_app_browser()
+
+    if browser_exe:
+        profile_dir = DATA_LOG_DIR / "app_profile"
+        profile_dir.mkdir(parents=True, exist_ok=True)
+        proc = subprocess.Popen(
+            [
+                browser_exe,
+                f"--app={url}",
+                f"--user-data-dir={profile_dir}",
+                "--window-size=1440,920",
+                "--no-first-run",
+                "--no-default-browser-check",
+            ]
+        )
+        # Wait until user closes the DRISHTI desktop window, then shut down cleanly
+        proc.wait()
+        server.should_exit = True
+        server_thread.join(timeout=3.0)
+    else:
+        webbrowser.open(url)
+        server_thread.join()
