@@ -914,8 +914,15 @@ async def synthesize_text_report(target: Optional[str] = None, scan_id: Optional
     size_bytes = len(content_text.encode("utf-8"))
     now_iso = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
-    # Persist file
-    file_path = os.path.join(REPORTS_DIR, f"DRISHTI_Assessment_{actual_target}.txt")
+    # Persist file safely within REPORTS_DIR (CWE-22 prevention)
+    import re
+    from pathlib import Path
+    safe_target = re.sub(r"[^a-zA-Z0-9._-]", "_", str(actual_target or "unknown")).strip("._") or "report"
+    reports_root = Path(REPORTS_DIR).resolve()
+    candidate_path = (reports_root / f"DRISHTI_Assessment_{safe_target}.txt").resolve()
+    if not candidate_path.is_relative_to(reports_root):
+        raise ValueError("Invalid target path for report generation.")
+    file_path = str(candidate_path)
     with open(file_path, "w", encoding="utf-8") as f:
         f.write(content_text)
 

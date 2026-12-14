@@ -11,7 +11,7 @@ BASE_DIR = Path(__file__).resolve().parent.parent
 load_dotenv(BASE_DIR / ".env")
 load_dotenv()
 
-from fastapi import FastAPI, HTTPException, Request
+from fastapi import Depends, FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
@@ -55,6 +55,7 @@ app = FastAPI(
     lifespan=lifespan,
 )
 
+_extra_origins = [o.strip() for o in os.getenv("ALLOWED_ORIGINS", "").split(",") if o.strip()]
 ALLOWED_ORIGINS = [
     "http://localhost:5173",
     "http://127.0.0.1:5173",
@@ -62,12 +63,13 @@ ALLOWED_ORIGINS = [
     "http://127.0.0.1:8000",
     "http://localhost:3000",
     "http://127.0.0.1:3000",
-]
+] + _extra_origins
+_saas_mode = os.getenv("DRISHTI_PUBLIC_SAAS_MODE", "false").strip().lower() in ("true", "1", "yes", "on")
 
 app.add_middleware(
     CORSMiddleware,
     allow_origins=ALLOWED_ORIGINS,
-    allow_origin_regex=r"^http://(localhost|127\.0\.0\.1)(:\d+)?$",
+    allow_origin_regex=None if (_saas_mode and _extra_origins) else r"^http://(localhost|127\.0\.0\.1)(:\d+)?$",
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
@@ -177,7 +179,9 @@ async def health_check() -> Dict[str, Any]:
 
 @app.post("/api/health/pipeline-test", tags=["System"])
 @app.get("/api/health/pipeline-test", tags=["System"])
-async def run_pipeline_self_test() -> Dict[str, Any]:
+async def run_pipeline_self_test(
+    _operator: Dict[str, Any] = Depends(__import__("backend.middleware.auth", fromlist=["require_saas_role"]).require_saas_role("admin", "operator")),
+) -> Dict[str, Any]:
     """Runs in-process pipeline verification tests across all 8 core API gates."""
     from backend.services.scanner import get_latest_scan_for_target, get_scan_findings
     from backend.services.vulnerability_service import get_scan_vulnerabilities

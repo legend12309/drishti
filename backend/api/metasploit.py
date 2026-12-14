@@ -5,8 +5,10 @@ custom payload matrix selection, resource script generation, and exploit simulat
 """
 
 from typing import Any, Dict, List, Optional
-from fastapi import APIRouter, HTTPException, Query, status
+from fastapi import APIRouter, Depends, HTTPException, Query, status
 from pydantic import BaseModel, Field
+
+from backend.middleware.auth import require_saas_role
 
 from backend.services.metasploit_service import (
     get_all_metasploit_modules,
@@ -16,7 +18,11 @@ from backend.services.metasploit_service import (
     simulate_exploit_assessment,
 )
 
-router = APIRouter(prefix="/api/metasploit", tags=["Metasploit Engine"])
+router = APIRouter(
+    prefix="/api/metasploit",
+    tags=["Metasploit Engine"],
+    dependencies=[Depends(require_saas_role("admin", "operator", "analyst"))],
+)
 
 
 class GenerateMsfScriptRequest(BaseModel):

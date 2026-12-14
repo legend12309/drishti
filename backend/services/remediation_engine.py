@@ -456,16 +456,41 @@ async def execute_verification_probe(req: VerifyRemediationRequest) -> VerifyRem
         )
 
     try:
-        ip_str = socket.gethostbyname(host)
-        is_safe, err_reason = validate_destination_ip(ip_str)
-        if not is_safe:
-            return VerifyRemediationResponse(
-                verified=False,
-                status_code=403,
-                verdict="SSRF BLOCKED",
-                details=f"Target host '{host}' resolved to restricted address ({err_reason}). Internal network probing is strictly prohibited.",
-                latency_ms=0.0,
-            )
+        import ipaddress
+        addr_infos = socket.getaddrinfo(host, None, socket.AF_UNSPEC)
+        if not addr_infos:
+            raise socket.gaierror(f"No addresses resolved for {host}")
+        nat64_net = ipaddress.ip_network("64:ff9b::/96")
+        checked_any = False
+        for _, _, _, _, sockaddr in addr_infos:
+            ip_str = sockaddr[0]
+            try:
+                ip_obj = ipaddress.ip_address(ip_str)
+                if ip_obj.version == 6 and ip_obj in nat64_net:
+                    continue
+            except ValueError:
+                pass
+            checked_any = True
+            is_safe, err_reason = validate_destination_ip(ip_str, allow_lab=False)
+            if not is_safe:
+                return VerifyRemediationResponse(
+                    verified=False,
+                    status_code=403,
+                    verdict="SSRF BLOCKED",
+                    details=f"Target host '{host}' resolved to restricted address ({err_reason}). Internal network probing is strictly prohibited.",
+                    latency_ms=0.0,
+                )
+        if not checked_any:
+            ip_str = socket.gethostbyname(host)
+            is_safe, err_reason = validate_destination_ip(ip_str, allow_lab=False)
+            if not is_safe:
+                return VerifyRemediationResponse(
+                    verified=False,
+                    status_code=403,
+                    verdict="SSRF BLOCKED",
+                    details=f"Target host '{host}' resolved to restricted address ({err_reason}). Internal network probing is strictly prohibited.",
+                    latency_ms=0.0,
+                )
     except Exception as dns_err:
         return VerifyRemediationResponse(
             verified=False,

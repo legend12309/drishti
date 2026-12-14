@@ -499,7 +499,7 @@ class OwaspZapAdapter(BaseScannerAdapter):
             )
 
         client_timeout = httpx.Timeout(min(timeout_seconds, 10.0), connect=5.0)
-        async with httpx.AsyncClient(timeout=client_timeout, verify=False, follow_redirects=True) as client:
+        async with httpx.AsyncClient(timeout=client_timeout, verify=False, follow_redirects=False) as client:
             resp = None
             active_url = None
             for url in target_urls:

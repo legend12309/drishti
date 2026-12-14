@@ -7,8 +7,10 @@ Endpoints:
 """
 
 from typing import Any, Dict, List, Optional
-from fastapi import APIRouter, HTTPException, Query, status
+from fastapi import APIRouter, Depends, HTTPException, Query, status
 from pydantic import BaseModel, Field
+
+from backend.middleware.auth import require_saas_role
 
 from backend.services.remediation_engine import (
     DETERMINISTIC_RULES,
@@ -19,7 +21,11 @@ from backend.services.remediation_engine import (
     generate_defense_rules,
 )
 
-router = APIRouter(prefix="/api/defense", tags=["Autonomous Defense & Remediation"])
+router = APIRouter(
+    prefix="/api/defense",
+    tags=["Autonomous Defense & Remediation"],
+    dependencies=[Depends(require_saas_role("admin", "operator", "analyst"))],
+)
 
 
 class GenerateDefenseRequest(BaseModel):

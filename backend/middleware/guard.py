@@ -6,6 +6,7 @@ treated as untrusted input.
 """
 
 import re
+import unicodedata
 from fastapi import HTTPException
 
 # Explicit adversarial injection patterns
@@ -38,12 +39,15 @@ def sanitize_llm_input(prompt: str) -> str:
             detail=f"Prompt exceeds maximum allowable length of {MAX_PROMPT_LENGTH} characters."
         )
 
+    normalized = unicodedata.normalize("NFKC", prompt)
+    normalized = re.sub(r"[\u200b-\u200f\u202a-\u202e\ufeff]", "", normalized)
+
     for pattern in SUSPICIOUS_PATTERNS:
-        if re.search(pattern, prompt, re.IGNORECASE):
+        if re.search(pattern, normalized, re.IGNORECASE):
             raise HTTPException(
                 status_code=400,
                 detail="Disallowed input detected by LLM Guard: potential prompt injection."
             )
 
-    return prompt.strip()
+    return normalized.strip()
 

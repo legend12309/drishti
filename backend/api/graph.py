@@ -9,8 +9,10 @@ Endpoints:
 """
 
 from typing import Any, Dict, List, Optional
-from fastapi import APIRouter, HTTPException, Query, status
+from fastapi import APIRouter, Depends, HTTPException, Query, status
 from pydantic import BaseModel, Field
+
+from backend.middleware.auth import require_saas_role
 
 from backend.services.graph_builder import AttackGraphBuilder
 from backend.services.graph_models import MitigationScenario
@@ -32,7 +34,11 @@ from backend.services.scanner import (
 )
 from backend.services.vulnerability_service import get_scan_vulnerabilities
 
-router = APIRouter(prefix="/api/graph", tags=["Attack Graph & Risk Engine"])
+router = APIRouter(
+    prefix="/api/graph",
+    tags=["Attack Graph & Risk Engine"],
+    dependencies=[Depends(require_saas_role("admin", "operator", "analyst"))],
+)
 
 
 class GraphBuildRequest(BaseModel):

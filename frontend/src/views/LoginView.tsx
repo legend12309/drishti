@@ -1071,6 +1071,24 @@ export const LoginView: React.FC<LoginViewProps> = ({
     if (blinkTimeoutRef.current) clearTimeout(blinkTimeoutRef.current);
     isBlinkingRef.current = false;
 
+    const authRequestPromise = fetch('/api/auth/login', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        username: 'local-operator-dev',
+        password: tokenInput.trim() || 'SecOpsPassword2026!',
+        role: 'SecOps Lead',
+      }),
+    })
+      .then(async (res) => {
+        if (!res.ok) {
+          const errData = await res.json().catch(() => ({}));
+          return { ok: false as const, detail: errData.detail || `HTTP ${res.status}` };
+        }
+        return { ok: true as const, data: await res.json() };
+      })
+      .catch(() => ({ ok: false as const, detail: 'Backend unreachable' }));
+
     // Center eye and lock gaze forward calmly
     physicsRef.current.lockGazeToCenter = true;
     physicsRef.current.targetEyeX = 0;
@@ -1176,16 +1194,37 @@ export const LoginView: React.FC<LoginViewProps> = ({
     }, 5450);
 
     // 7. At 6000ms: Complete transition into the main cockpit software as the flash blooms
-    const tComplete = setTimeout(() => {
+    const tComplete = setTimeout(async () => {
+      const authResult = await authRequestPromise;
+      if (!authResult.ok) {
+        setIsEntering(false);
+        isEnteringRef.current = false;
+        setFlashOpacity(0);
+        setIsAuthenticating(false);
+        isAuthenticatingRef.current = false;
+        setButtonText('[ RETRY BIOMETRIC AUTHENTICATION ]');
+        setAuthStatus({
+          custom: true,
+          text: `AUTHENTICATION REJECTED // ${String(authResult.detail).toUpperCase()}`,
+          className: 'text-center text-[9px] tracking-[0.14em] text-[#EF4444] font-bold min-h-[14px] rounded-sm',
+        });
+        if (showToast) {
+          showToast('error', 'Authentication Failed', authResult.detail);
+        }
+        return;
+      }
+
+      const backendOp = authResult.data?.operator || {};
+      const jwtToken = authResult.data?.access_token || authResult.data?.token || '';
       const op: OperatorProfile = {
-        id: 'local-operator-dev',
-        name: 'Alex Morgan',
-        email: 'root@drishti.sec',
-        role: 'SecOps Lead // Principal Cyber Analyst',
-        clearance: 'LEVEL 5 // TOP SECRET // AIR-GAP ENCLAVE',
-        organization: 'DRISHTI Cyber Intelligence Division',
-        avatar_text: 'AM',
-        permissions: [
+        id: backendOp.id || 'local-operator-dev',
+        name: backendOp.name || 'Alex Morgan',
+        email: backendOp.email || 'root@drishti.sec',
+        role: backendOp.role || 'SecOps Lead // Principal Cyber Analyst',
+        clearance: backendOp.clearance || 'LEVEL 5 // TOP SECRET // AIR-GAP ENCLAVE',
+        organization: backendOp.organization || 'DRISHTI Cyber Intelligence Division',
+        avatar_text: backendOp.avatar_text || 'AM',
+        permissions: backendOp.permissions || [
           'FULL_PASSIVE_RECON',
           'ATTACK_GRAPH_PATHFINDING',
           'PROMPT_GUARD_EVAL',
@@ -1193,14 +1232,17 @@ export const LoginView: React.FC<LoginViewProps> = ({
           'WAL_AUDIT_INSPECTION',
           'SCOPE_CHALLENGE_ISSUER',
         ],
-        client_ip: '127.0.0.1 (Local Cockpit)',
-        mfa_enabled: true,
-        hardware_key_bound: true,
+        client_ip: backendOp.client_ip || '127.0.0.1 (Local Cockpit)',
+        mfa_enabled: backendOp.mfa_enabled ?? true,
+        hardware_key_bound: backendOp.hardware_key_bound ?? true,
         default_scope: mode === 'passive' ? 'FULL_PASSIVE' : 'FULL_ACTIVE',
-        token_fingerprint: 'SHA256: 8f43...27aa4',
+        token_fingerprint: backendOp.token_fingerprint || 'SHA256: 8f43...27aa4',
       };
 
-      localStorage.setItem('drishti_auth_token', tokenInput.trim() || 'ED25519-948A-AUTH-BIO-09');
+      if (jwtToken) {
+        localStorage.setItem('drishti_token', jwtToken);
+        localStorage.setItem('drishti_auth_token', jwtToken);
+      }
       localStorage.setItem('drishti_operator', JSON.stringify(op));
 
       if (showToast) {
@@ -1209,7 +1251,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
 
       setIsAuthenticating(false);
       isAuthenticatingRef.current = false;
-      onLoginSuccess(op, tokenInput.trim());
+      onLoginSuccess(op, jwtToken);
     }, 4950);
 
     authTimersRef.current.push(tClose, tOpen, tLookAround, tFlash, tComplete);

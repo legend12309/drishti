@@ -90,7 +90,7 @@ RUN if [ "${INSTALL_SCANNERS}" = "true" ]; then \
     fi
 
 # Allow non-root SYN/OS-detection scans via raw-socket capabilities
-RUN setcap cap_net_raw,cap_net_admin+eip /usr/bin/nmap || true
+RUN setcap cap_net_raw+eip /usr/bin/nmap || true
 
 WORKDIR /app
 

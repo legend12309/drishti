@@ -56,7 +56,8 @@ services:
       - "8000:8000"
     cap_add:
       - NET_RAW
-      - NET_ADMIN
+    security_opt:
+      - no-new-privileges:true
     environment:
       PYTHONUNBUFFERED: "1"
       FORCE_LOCAL_MODE: ${FORCE_LOCAL_MODE:-false}

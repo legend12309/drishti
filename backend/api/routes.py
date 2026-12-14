@@ -7,15 +7,21 @@ import asyncio
 from datetime import datetime, timezone
 import time
 from typing import Any, Dict, List, Optional
-from fastapi import APIRouter, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel
 import networkx as nx
+
+from backend.middleware.auth import require_saas_role
 
 from backend.db.database import get_db, db_queue
 from backend.middleware.guard import sanitize_llm_input
 from backend.services.scanner import create_scan, get_scan_findings
 
-router = APIRouter(prefix="/api", tags=["Intelligence Engines"])
+router = APIRouter(
+    prefix="/api",
+    tags=["Intelligence Engines"],
+    dependencies=[Depends(require_saas_role("admin", "operator", "analyst"))],
+)
 
 
 # -------------------------------------------------------------
@@ -155,9 +161,19 @@ async def run_detective_recon(payload: ReconScanRequest):
     and sensitive content/hidden path discovery (.git, .env, backups).
     """
     from backend.services.detective import detective_engine
+    from backend.services.authorizations import get_valid_authorization_for_target
+    from backend.services.scope import is_sandbox_target
     domain = payload.domain.strip().lower()
     if not domain:
         raise HTTPException(status_code=400, detail="Target domain required")
+
+    if not is_sandbox_target(domain):
+        auth = await get_valid_authorization_for_target(domain, "FULL_ACTIVE")
+        if not auth:
+            raise HTTPException(
+                status_code=403,
+                detail=f"Target '{domain}' is not authorized for active detective reconnaissance."
+            )
 
     try:
         scan_id = f"detective-{int(time.time())}"

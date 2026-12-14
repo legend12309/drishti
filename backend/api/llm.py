@@ -9,8 +9,10 @@ Endpoints:
 """
 
 from typing import Any, Dict, List, Optional
-from fastapi import APIRouter, HTTPException, Query, status
+from fastapi import APIRouter, Depends, HTTPException, Query, status
 from pydantic import BaseModel
+
+from backend.middleware.auth import require_saas_role
 
 from backend.middleware.guard import sanitize_llm_input
 from backend.services.intelligence_explainer import (
@@ -30,7 +32,11 @@ from backend.services.llm_models import (
 from backend.services.llm_router import llm_router
 from backend.services.scanner import get_latest_scan_for_target
 
-router = APIRouter(prefix="/api/llm", tags=["AI Router & Cyber Intelligence"])
+router = APIRouter(
+    prefix="/api/llm",
+    tags=["AI Router & Cyber Intelligence"],
+    dependencies=[Depends(require_saas_role("admin", "operator", "analyst"))],
+)
 
 
 @router.get("/providers")
@@ -119,7 +125,10 @@ class SetApiKeyRequest(BaseModel):
 
 
 @router.post("/set-key")
-async def set_provider_api_key(payload: SetApiKeyRequest):
+async def set_provider_api_key(
+    payload: SetApiKeyRequest,
+    _admin: Dict[str, Any] = Depends(require_saas_role("admin")),
+):
     """Dynamically updates an AI provider's API key for live cloud reasoning."""
     import os
     p_lower = payload.provider.lower().strip()

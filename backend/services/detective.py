@@ -229,6 +229,11 @@ class DetectiveEngine:
         """
         url = f"{scheme}://{host}:{port}" if (scheme == "http" and port != 80) or (scheme == "https" and port != 443) else f"{scheme}://{host}"
         try:
+            from backend.services.scope import validate_destination_ip
+            for _, _, _, _, sockaddr in socket.getaddrinfo(host, None, socket.AF_UNSPEC):
+                ok_ip, _ = validate_destination_ip(sockaddr[0], allow_lab=False)
+                if not ok_ip:
+                    return None
             # Disable follow_redirects to prevent 30x SSRF redirection into private subnets (CWE-918)
             async with httpx.AsyncClient(timeout=0.6, verify=False, follow_redirects=False) as client:
                 t0 = asyncio.get_event_loop().time()
@@ -379,14 +384,14 @@ class DetectiveEngine:
                 discovered_subdomains.add(ds)
 
         # Resolve primary target IP
-        target_ip = "127.0.0.1"
+        target_ip = "UNRESOLVED"
         if clean_target in ("company.com", "security-target.io", "example.com", "verify-test.org") or clean_target.endswith((".test", ".local")):
             target_ip = "198.51.100.8" if clean_target == "security-target.io" else "198.51.100.1"
         else:
             try:
                 target_ip = socket.gethostbyname(clean_target)
             except Exception:
-                target_ip = "127.0.0.1"
+                target_ip = "UNRESOLVED"
 
         all_hosts = sorted(list(discovered_subdomains))
         if clean_target not in all_hosts:

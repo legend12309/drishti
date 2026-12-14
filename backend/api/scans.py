@@ -10,9 +10,11 @@ import json
 import re
 from urllib.parse import urlparse
 from typing import Any, Dict, List, Optional
-from fastapi import APIRouter, Header, HTTPException, Query, Request, status
+from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request, status
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
+
+from backend.middleware.auth import require_saas_role
 
 from backend.db.database import get_db
 from backend.services.httpx_adapter import pd_httpx_adapter
@@ -53,7 +55,11 @@ from backend.services.orchestrator_models import (
 )
 from backend.services.report_generator import generate_security_report
 
-router = APIRouter(prefix="/api/scans", tags=["Scans"])
+router = APIRouter(
+    prefix="/api/scans",
+    tags=["Scans"],
+    dependencies=[Depends(require_saas_role("admin", "operator", "analyst"))],
+)
 
 
 class CreateScanRequest(BaseModel):
@@ -91,10 +97,28 @@ async def start_scan(payload: CreateScanRequest):
                 status_code=status.HTTP_403_FORBIDDEN,
                 detail=f"Scanning loopback target '{hostname}' without explicit authorization ID is blocked (SSRF protection)."
             )
+        if hostname and not payload.authorization_id:
+            import socket
+            from backend.services.scope import validate_destination_ip
+            try:
+                addr_infos = socket.getaddrinfo(hostname, None, socket.AF_UNSPEC)
+            except socket.gaierror:
+                addr_infos = []
+            for fam, _, _, _, sockaddr in addr_infos:
+                ip_str = sockaddr[0]
+                ok_ip, ip_err = validate_destination_ip(ip_str, allow_lab=False)
+                if not ok_ip:
+                    raise HTTPException(
+                        status_code=status.HTTP_403_FORBIDDEN,
+                        detail=f"Target '{hostname}' resolves to restricted address {ip_str} ({ip_err})."
+                    )
     except HTTPException:
         raise
     except Exception:
-        pass
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Invalid scan target."
+        )
 
     target = payload.target.strip().lower()
     if not is_domain_permitted(target):
@@ -609,7 +633,10 @@ async def get_workflow_details(workflow_id: str):
 
 
 @router.post("/orchestrator/workflows/{workflow_id}/cancel")
-async def cancel_unified_workflow(workflow_id: str):
+async def cancel_unified_workflow(
+    workflow_id: str,
+    _operator: Dict[str, Any] = Depends(require_saas_role("admin", "operator")),
+):
     """Cancels an active multi-engine scanning workflow and aborts subprocesses."""
     wf_status = await scan_orchestrator.get_workflow_status(workflow_id)
     if not wf_status:
@@ -625,7 +652,9 @@ async def cancel_unified_workflow(workflow_id: str):
 
 @router.post("/reset")
 @router.post("/orchestrator/reset")
-async def reset_enclave_pipeline():
+async def reset_enclave_pipeline(
+    _operator: Dict[str, Any] = Depends(require_saas_role("admin", "operator")),
+):
     """
     Operator emergency reset endpoint:
     Aborts all active, running, or queued scan workflows, terminates orphaned scanner subprocesses,
@@ -715,6 +744,8 @@ async def generate_workflow_report(
     """
     Generates a professional PDF security assessment report for a completed workflow.
     """
+    if not re.fullmatch(r"[a-zA-Z0-9._-]+", workflow_id) or ".." in workflow_id:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid workflow ID syntax.")
     # Verify workflow exists and is in terminal state
     wf_status = await scan_orchestrator.get_workflow_status(workflow_id)
     if not wf_status:
@@ -758,6 +789,9 @@ async def download_workflow_report(workflow_id: str):
     import os
     import tempfile
     from fastapi.responses import FileResponse
+
+    if not re.fullmatch(r"[a-zA-Z0-9._-]+", workflow_id) or ".." in workflow_id:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid workflow ID syntax.")
     
     # Check if report exists in database
     file_path = None

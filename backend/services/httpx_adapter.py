@@ -47,8 +47,6 @@ HTTPX_PROFILES = {
         "-timeout", "5",      # Conservative per-probe timeout
         "-retries", "1",      # Max 1 retry
         "-threads", "10",     # Bound concurrency to preserve memory (8 GB target)
-        "-follow-redirects",  # Capture redirect destinations for scope auditing
-        "-max-redirects", "3",
     ],
     ScanProfile.SERVICE_METADATA_ENRICHMENT: [
         "-json",
@@ -61,8 +59,6 @@ HTTPX_PROFILES = {
         "-timeout", "6",
         "-retries", "1",
         "-threads", "10",
-        "-follow-redirects",
-        "-max-redirects", "3",
     ],
     ScanProfile.APPROVED_ASSET_ENRICHMENT: [
         "-json",

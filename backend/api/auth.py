@@ -148,12 +148,13 @@ async def register_user(payload: RegisterRequest, request: Request):
     requested_role = (payload.role or "").strip().lower()
     assigned_role = "admin" if (total_users == 0 and requested_role == "admin") else "analyst"
 
+    effective_org_id = "default-org" if not _is_local_mode() else (payload.org_id or "default-org")
     user = await create_user(
         email=email,
         password=payload.password,
         name=payload.name,
         role=assigned_role,
-        org_id=payload.org_id or "default-org",
+        org_id=effective_org_id,
     )
 
     now = datetime.now(timezone.utc)
@@ -278,6 +279,11 @@ async def get_current_operator(authorization: Optional[str] = Header(None)):
                 operator = db_user
 
         if operator is None:
+            if not _is_local_mode():
+                raise HTTPException(
+                    status_code=status.HTTP_401_UNAUTHORIZED,
+                    detail="User account not found or inactive",
+                )
             operator = dict(DEFAULT_OPERATOR)
             operator["id"] = user_id or DEFAULT_OPERATOR["id"]
             if claims.get("email"):

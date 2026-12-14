@@ -5,8 +5,9 @@ asset vulnerabilities, and synchronization checkpoints.
 """
 
 from typing import Any, Dict, List, Optional
-from fastapi import APIRouter, HTTPException, Query, status
+from fastapi import APIRouter, Depends, HTTPException, Query, status
 from pydantic import BaseModel
+from backend.middleware.auth import require_saas_role
 from backend.services.scanner import get_latest_scan_for_target
 from backend.services.vulnerability_service import (
     get_asset_vulnerabilities,
@@ -16,7 +17,11 @@ from backend.services.vulnerability_service import (
     seed_vulnerability_corpus,
 )
 
-router = APIRouter(prefix="/api", tags=["Vulnerabilities"])
+router = APIRouter(
+    prefix="/api",
+    tags=["Vulnerabilities"],
+    dependencies=[Depends(require_saas_role("admin", "operator", "analyst"))],
+)
 
 
 class SyncResponse(BaseModel):

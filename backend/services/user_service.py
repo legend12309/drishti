@@ -29,12 +29,17 @@ _INSECURE_JWT_SECRETS = {
 }
 
 
+_EPHEMERAL_LOCAL_JWT_SECRET = secrets.token_urlsafe(32)
+
+
 def _get_jwt_secret() -> str:
     secret = os.getenv("JWT_SECRET", "").strip()
     saas_mode = os.getenv("DRISHTI_PUBLIC_SAAS_MODE", "false").strip().lower() in ("true", "1", "yes", "on")
     if saas_mode and secret in _INSECURE_JWT_SECRETS:
         raise RuntimeError("Insecure or missing JWT_SECRET in DRISHTI_PUBLIC_SAAS_MODE=true")
-    return secret or "drishti-local-dev-secret-key"
+    if secret:
+        return secret
+    return _EPHEMERAL_LOCAL_JWT_SECRET
 
 
 async def ensure_users_table() -> None:

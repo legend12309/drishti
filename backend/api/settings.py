@@ -13,13 +13,18 @@ and dynamically reconfigures providers when keys are submitted via the UI.
 import os
 from pathlib import Path
 import re
-from typing import Dict, Optional
-from fastapi import APIRouter, HTTPException
+import secrets
+from typing import Any, Dict, Optional
+from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
+
+from backend.middleware.auth import require_saas_role
 
 router = APIRouter(prefix="/api/settings", tags=["Configuration"])
 
 ENV_PATH = Path(__file__).resolve().parent.parent.parent / ".env"
+
+_EPHEMERAL_LOCAL_JWT_SECRET = secrets.token_urlsafe(32)
 
 # Active In-Memory Configuration State
 RUNTIME_CONFIG = {
@@ -27,7 +32,7 @@ RUNTIME_CONFIG = {
     "nvidia_api_key": os.getenv("NVIDIA_API_KEY", ""),
     "huggingface_api_key": os.getenv("HUGGINGFACE_API_KEY", os.getenv("HF_TOKEN", "")),
     "gemini_api_key": os.getenv("GEMINI_API_KEY", ""),
-    "jwt_secret": os.getenv("JWT_SECRET", "drishti-local-dev-secret-key"),
+    "jwt_secret": os.getenv("JWT_SECRET", _EPHEMERAL_LOCAL_JWT_SECRET),
     "force_local_mode": os.getenv("FORCE_LOCAL_MODE", "false").lower() == "true",
 }
 
@@ -113,7 +118,7 @@ class SettingsUpdateRequest(BaseModel):
 
 
 @router.get("")
-async def get_settings():
+async def get_settings(_user: Dict[str, Any] = Depends(require_saas_role("admin"))):
     """Returns current active settings with masked keys and active engine mode."""
     mode_info = determine_engine_mode()
     return {
@@ -148,7 +153,10 @@ async def get_settings():
 
 
 @router.post("")
-async def update_settings(payload: SettingsUpdateRequest):
+async def update_settings(
+    payload: SettingsUpdateRequest,
+    _user: Dict[str, Any] = Depends(require_saas_role("admin")),
+):
     """
     Updates runtime settings and persists non-empty secrets to .env.
     If keys are omitted or empty, local offline commodity mode remains active.

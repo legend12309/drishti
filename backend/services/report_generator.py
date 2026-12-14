@@ -515,7 +515,7 @@ class ReportGenerator:
         # 1. Primary: WeasyPrint (if GTK libraries present)
         if WEASYPRINT_AVAILABLE and HTML is not None:
             font_config = FontConfiguration()
-            html_doc = HTML(string=html_content, base_url=".")
+            html_doc = HTML(string=html_content, base_url=None)
             css = CSS(string=self._get_report_css())
             html_doc.write_pdf(output_path, stylesheets=[css], font_config=font_config)
             return os.path.getsize(output_path)
@@ -588,15 +588,16 @@ class ReportGenerator:
         story.append(Spacer(1, 8))
         story.append(HRFlowable(width="100%", thickness=2, color=colors.HexColor("#6C4CF1"), spaceAfter=12))
 
+        from xml.sax.saxutils import escape as _xml_escape
         # 2. Executive Metadata Grid
         meta_data = [
             [
-                Paragraph(f"<b>Target Asset:</b> {target}", body_style),
-                Paragraph(f"<b>Assessment ID:</b> {scan_id}", body_style),
+                Paragraph(f"<b>Target Asset:</b> {_xml_escape(str(target))}", body_style),
+                Paragraph(f"<b>Assessment ID:</b> {_xml_escape(str(scan_id))}", body_style),
             ],
             [
-                Paragraph(f"<b>Scope:</b> {scope} (RFC 8655 Verified)", body_style),
-                Paragraph(f"<b>Generated:</b> {gen_time}", body_style),
+                Paragraph(f"<b>Scope:</b> {_xml_escape(str(scope))} (RFC 8655 Verified)", body_style),
+                Paragraph(f"<b>Generated:</b> {_xml_escape(str(gen_time))}", body_style),
             ],
             [
                 Paragraph("<b>Engines Executed:</b> 6 Active Pipeline Scanners", body_style),
@@ -661,7 +662,7 @@ class ReportGenerator:
             f"Vulnerability correlation confirmed remote exploitable vectors with elevated EPSS likelihood. "
             f"Dijkstra topological analysis indicates elevated lateral pivot risk from exposed web gateways to internal databases."
         )
-        ai_box = Table([[Paragraph(ai_narrative, body_style)]], colWidths=[520])
+        ai_box = Table([[Paragraph(_xml_escape(str(ai_narrative)), body_style)]], colWidths=[520])
         ai_box.setStyle(TableStyle([
             ('BACKGROUND', (0, 0), (-1, -1), colors.HexColor('#F4F1FF')),
             ('BOX', (0, 0), (-1, -1), 1, colors.HexColor('#6C4CF1')),
@@ -1166,5 +1167,11 @@ report_generator = ReportGenerator()
 
 async def generate_security_report(workflow_id: str, output_dir: str = "/tmp/drishti_reports") -> Dict[str, Any]:
     """Convenience function to generate a security report."""
-    output_path = os.path.join(output_dir, f"drishti-report-{workflow_id}.pdf")
-    return await report_generator.generate_report(workflow_id, output_path)
+    import re
+    from pathlib import Path
+    safe_wf = re.sub(r"[^a-zA-Z0-9._-]", "_", str(workflow_id or "report")).strip("._") or "report"
+    out_root = Path(output_dir).resolve()
+    output_path = (out_root / f"drishti-report-{safe_wf}.pdf").resolve()
+    if not output_path.is_relative_to(out_root):
+        raise ValueError("Invalid workflow_id path.")
+    return await report_generator.generate_report(workflow_id, str(output_path))

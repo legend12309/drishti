@@ -66,11 +66,13 @@ TRIVY_PROFILES = {
 # Image reference regex pattern (e.g., redis:7-alpine, alpine:3.18, company/api:v1.0.0)
 IMAGE_REF_REGEX = re.compile(r"^[a-zA-Z0-9_\-\./:]+$")
 
+import tempfile
+
 # Approved base directories for filesystem scans (prevents arbitrary system scanning)
 DEFAULT_APPROVED_ROOTS = [
     Path(os.getcwd()).resolve(),
-    Path("E:/drishti").resolve(),
-    Path("C:/Users/freedom/.gemini/antigravity/scratch").resolve(),
+    Path(__file__).resolve().parent.parent.parent,
+    Path(tempfile.gettempdir()).resolve(),
 ]
 
 
@@ -196,13 +198,16 @@ class AquaSecurityTrivyAdapter(BaseScannerAdapter):
         except Exception as ex:
             return False, None, f"Invalid filesystem path: {ex}"
 
-        # Prevent scanning root directories (e.g., C:\ or /)
+        # Prevent scanning root directories (e.g., C:\ or /) and enforce approved workspace roots
         if target_path in (Path("C:/"), Path("/"), Path("C:\\")):
             return False, None, "Scanning filesystem root drive is prohibited by DRISHTI safety policy."
 
         # Ensure directory or file exists
         if not target_path.exists():
             return False, None, f"Target path does not exist: {target_path}"
+
+        if not any(target_path.is_relative_to(root) for root in DEFAULT_APPROVED_ROOTS):
+            return False, None, f"Path '{target_path}' is outside approved Trivy workspace roots."
 
         return True, str(target_path), None
 
@@ -429,10 +434,30 @@ class AquaSecurityTrivyAdapter(BaseScannerAdapter):
 
         # Case B: Domain / Web perimeter target (Web Software Supply Chain)
         else:
-            norm_domain = clean_target.replace("http://", "").replace("https://", "").split("/")[0]
+            import socket
+            from backend.services.scope import normalize_domain, validate_destination_ip
+            norm_domain = normalize_domain(clean_target)
+            try:
+                addr_infos = socket.getaddrinfo(norm_domain, None, socket.AF_UNSPEC)
+            except socket.gaierror:
+                addr_infos = []
+            for _, _, _, _, sockaddr in addr_infos:
+                ok_ip, ip_err = validate_destination_ip(sockaddr[0], allow_lab=False)
+                if not ok_ip:
+                    return ScannerResult(
+                        scan_id=scan_id,
+                        target=norm_domain,
+                        scanner_name=self.scanner_name,
+                        scanner_version="pure-async-trivy-engine",
+                        profile=profile,
+                        status=ScannerExecutionState.FAILED,
+                        error_message=f"SSRF Protection: Prohibited address {sockaddr[0]} ({ip_err})",
+                        started_at=started_at,
+                        completed_at=datetime.now(timezone.utc),
+                    )
             target_urls = [f"https://{norm_domain}", f"http://{norm_domain}"]
             client_timeout = httpx.Timeout(min(timeout_seconds, 6.0), connect=3.0)
-            async with httpx.AsyncClient(timeout=client_timeout, verify=False, follow_redirects=True) as client:
+            async with httpx.AsyncClient(timeout=client_timeout, verify=False, follow_redirects=False) as client:
                 html_body = ""
                 for u in target_urls:
                     if cancel_event and cancel_event.is_set():

@@ -207,14 +207,22 @@ class ProjectDiscoveryNucleiAdapter(BaseScannerAdapter):
             except Exception as e:
                 return False, f"Malformed target URL: {str(e)}"
 
-        # Validate IP addresses against private/loopback RFC blocks first
+        # Validate IP addresses and DNS-resolved hostnames against private/loopback RFC blocks
         try:
             import ipaddress
-            ipaddress.ip_address(parsed_host)
-            is_valid_ip, ip_err = validate_destination_ip(parsed_host)
-            if not is_valid_ip and ip_err:
-                return False, ip_err
-        except ValueError:
+            import socket
+            try:
+                ipaddress.ip_address(parsed_host)
+                addrs = [parsed_host]
+            except ValueError:
+                addrs = [sockaddr[0] for _, _, _, _, sockaddr in socket.getaddrinfo(parsed_host, None, socket.AF_UNSPEC)]
+            for addr in addrs:
+                is_valid_ip, ip_err = validate_destination_ip(addr)
+                if not is_valid_ip and ip_err:
+                    return False, ip_err
+        except socket.gaierror:
+            pass
+        except Exception:
             pass
 
         try:
@@ -507,7 +515,7 @@ class ProjectDiscoveryNucleiAdapter(BaseScannerAdapter):
         raw_output_lines = [f"[*] DRISHTI Pure-Async Nuclei Engine targeting {norm_target}"]
 
         client_timeout = httpx.Timeout(min(timeout_seconds, 6.0), connect=3.0)
-        async with httpx.AsyncClient(timeout=client_timeout, verify=False, follow_redirects=True) as client:
+        async with httpx.AsyncClient(timeout=client_timeout, verify=False, follow_redirects=False) as client:
             base_url = None
             port = 443
             for u in target_urls:

@@ -3,14 +3,21 @@ DRISHTI — Pure Tactical Plaintext Report Router
 Eliminates all PDF binary dependencies; returns clean, readable ASCII Tactical Dossiers.
 """
 
+import re
 from typing import Any, Dict, Optional
-from fastapi import APIRouter, HTTPException, Query, Response, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
 from pydantic import BaseModel, Field
+
+from backend.middleware.auth import require_saas_role
 
 from backend.db.database import get_db
 from backend.services.report_engine import synthesize_text_report
 
-router = APIRouter(prefix="/api", tags=["Tactical Reports (Plaintext)"])
+router = APIRouter(
+    prefix="/api",
+    tags=["Tactical Reports (Plaintext)"],
+    dependencies=[Depends(require_saas_role("admin", "operator", "analyst"))],
+)
 
 
 class GenerateReportRequest(BaseModel):
@@ -140,7 +147,8 @@ async def download_report_text(
     scan_ref = workflow_id or report_id or "latest"
     report = await synthesize_text_report(target=target, scan_id=scan_ref)
     content_text = report["content_text"]
-    filename = f"DRISHTI_Assessment_{report['target']}.txt"
+    safe_target = re.sub(r"[^a-zA-Z0-9._-]", "_", str(report.get("target") or "report"))
+    filename = f"DRISHTI_Assessment_{safe_target}.txt"
 
     return Response(
         content=content_text,
