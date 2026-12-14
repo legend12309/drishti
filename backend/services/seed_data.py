@@ -233,7 +233,7 @@ async def ensure_baseline_seed():
                     "nginx, Cloudflare",
                     "live",
                     "CRITICAL" if is_crit else "LOW",
-                    9.8 if is_crit else 2.1,
+                    "9.8" if is_crit else "2.1",
                     json.dumps(item["ports"]),
                     now_iso
                 )
