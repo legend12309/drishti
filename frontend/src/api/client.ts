@@ -6,6 +6,37 @@
  * If offline or empty in synthetic mode, activates [SYNTHETIC_FALLBACK_ACTIVE].
  */
 
+// Explicit Demo Mode Flag (default: false — strict live telemetry)
+const DEMO_MODE_STORAGE_KEY = 'drishti_demo_mode';
+
+export function isDemoModeEnabled(): boolean {
+  try {
+    return typeof localStorage !== 'undefined' && localStorage.getItem(DEMO_MODE_STORAGE_KEY) === 'true';
+  } catch {
+    return false;
+  }
+}
+
+export function setDemoModeEnabled(enabled: boolean): void {
+  try {
+    if (typeof localStorage !== 'undefined') {
+      localStorage.setItem(DEMO_MODE_STORAGE_KEY, enabled ? 'true' : 'false');
+    }
+  } catch {
+    // Ignore storage access errors
+  }
+  if (!enabled) {
+    setSyntheticFallbackActive(false, 'Demo mode disabled');
+  }
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(
+      new CustomEvent('drishti_demo_mode_changed', {
+        detail: { enabled, timestamp: new Date().toISOString() },
+      })
+    );
+  }
+}
+
 // Fallback State Notification Bus
 let syntheticFallbackActive = false;
 
@@ -181,7 +212,7 @@ export async function drishtiFetch<T = any>(
 
     if (!res.ok) {
       console.error(`[DRISHTI-WIRE-ERROR] ${method} ${endpoint} returned HTTP ${res.status} (${elapsed}ms)`);
-      if (fallbackData !== undefined) {
+      if (isDemoModeEnabled() && fallbackData !== undefined) {
         setSyntheticFallbackActive(true, `HTTP ${res.status} on ${endpoint}`);
         console.warn(`[DRISHTI-WIRE] Utilizing deterministic synthetic fallback for ${endpoint}`);
         return fallbackData;
@@ -204,7 +235,7 @@ export async function drishtiFetch<T = any>(
     const elapsed = Math.round(performance.now() - startTime);
     console.error(`[DRISHTI-WIRE-EXCEPTION] ${method} ${endpoint} after ${elapsed}ms:`, err.message || err);
 
-    if (fallbackData !== undefined) {
+    if (isDemoModeEnabled() && fallbackData !== undefined) {
       setSyntheticFallbackActive(true, err.message || 'Network exception');
       console.warn(`[DRISHTI-WIRE] Utilizing deterministic synthetic fallback for ${endpoint}`);
       return fallbackData;

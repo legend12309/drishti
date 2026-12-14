@@ -5,7 +5,7 @@ scope querying, and tamper-evident audit log inspection.
 """
 
 from typing import Any, Dict, List, Optional
-from fastapi import APIRouter, HTTPException, Query, status
+from fastapi import APIRouter, Header, HTTPException, Query, status
 from pydantic import BaseModel, Field
 
 from backend.db.database import get_db
@@ -36,6 +36,7 @@ class CreateChallengeRequest(BaseModel):
     target_domain: str = Field(..., description="Target apex domain, e.g. company.com")
     permitted_scope: str = Field("FULL_PASSIVE", description="Permitted scope: FULL_PASSIVE, PASSIVE_DNS, or PASSIVE_METADATA")
     operator_id: str = Field("local-operator-dev", description="Operator identity identifier")
+    verification_method: str = Field("dns_txt", description="Verification method: 'dns_txt' or 'http_well_known'")
 
 
 class VerifyChallengeRequest(BaseModel):
@@ -48,10 +49,14 @@ class RevokeAuthorizationRequest(BaseModel):
 
 
 @router.post("/loa", status_code=status.HTTP_201_CREATED)
-async def grant_letter_of_authorization(payload: CreateLoaRequest):
+async def grant_letter_of_authorization(
+    payload: CreateLoaRequest,
+    x_admin_key: Optional[str] = Header(default=None, alias="X-Admin-Key"),
+):
     """
     Records and verifies an enterprise Letter of Authorization (LOA) for a target domain.
     Instantly grants verified active scanning permissions without requiring DNS TXT records.
+    In DRISHTI_PUBLIC_SAAS_MODE, non-sandbox targets require a valid X-Admin-Key header.
     """
     try:
         auth = await create_loa_authorization(
@@ -60,9 +65,12 @@ async def grant_letter_of_authorization(payload: CreateLoaRequest):
             authorized_by=payload.authorized_by,
             permitted_scope=payload.permitted_scope,
             operator_id=payload.operator_id,
-            notes=payload.notes
+            notes=payload.notes,
+            admin_key=x_admin_key,
         )
         return {"status": "success", "authorization": auth}
+    except PermissionError as pe:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=str(pe))
     except ValueError as ve:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(ve))
     except Exception as ex:
@@ -72,14 +80,15 @@ async def grant_letter_of_authorization(payload: CreateLoaRequest):
 @router.post("/challenges", status_code=status.HTTP_201_CREATED)
 async def create_domain_challenge(payload: CreateChallengeRequest):
     """
-    Creates a new DNS TXT ownership challenge for a target domain.
-    Returns the required DNS record name (_drishti-challenge.<domain>) and verification token.
+    Creates a new domain ownership challenge (DNS TXT or HTTP .well-known) for a target domain.
+    Returns the required challenge record/URL and verification token.
     """
     try:
         challenge = await create_challenge(
             target_domain=payload.target_domain,
             permitted_scope=payload.permitted_scope,
-            operator_id=payload.operator_id
+            operator_id=payload.operator_id,
+            verification_method=payload.verification_method,
         )
         return {"status": "success", "challenge": challenge}
     except ValueError as ve:

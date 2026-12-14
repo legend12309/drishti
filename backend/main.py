@@ -29,6 +29,7 @@ from backend.api.llm import router as llm_router
 from backend.api.defense import router as defense_router
 from backend.api.metasploit import router as metasploit_router
 from backend.api.reports import router as reports_router
+from backend.api.monitors import router as monitors_router
 from backend.db.database import get_db, init_db, get_db_status
 from backend.services.seed_data import ensure_baseline_seed
 from backend.engines import get_active_engines
@@ -124,6 +125,7 @@ app.include_router(llm_router)
 app.include_router(defense_router)
 app.include_router(metasploit_router)
 app.include_router(reports_router)
+app.include_router(monitors_router)
 app.include_router(engines_router)
 
 # Compatibility route: /api/v1/stream

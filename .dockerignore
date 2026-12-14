@@ -7,45 +7,49 @@ __pycache__/
 venv/
 env/
 *.egg-info/
+.coverage
+htmlcov/
 
-# Node (but keep the built SPA in frontend/dist)
-frontend/node_modules/
+# Node & build outputs
 node_modules/
+frontend/node_modules/
+dist/
+frontend/dist/
+build/
+releases/
 
-# Git
-.git/
-.gitignore
-
-# IDE
-.vscode/
-.idea/
-*.swp
-*.swo
-
-# OS
-.DS_Store
-Thumbs.db
-
-# Local database artifacts (schema migrations ARE included)
+# Local databases & runtime artifacts
 data/*.db
 data/*.db-*
 data/*.db-wal
 data/*.db-shm
+drishti.db*
+*.log
+
+# Git & environment
+.git/
+.gitignore
+.env
+.env.*
+!.env.example
+!.env.production.example
+
+# IDE & OS
+.vscode/
+.idea/
+*.swp
+*.swo
+.DS_Store
+Thumbs.db
 
 # Docker
 docker-compose*
 .dockerignore
 
-# Logs
-*.log
-
-# Tests / coverage
-.coverage
-htmlcov/
-.pytest_cache/
-tests/__pycache__/
-
-# Docs (not needed at runtime)
+# Scratch & docs
+.chrome_tmp*/
+.frames_inspect/
 docs/
+tests/
 *.md
 !README.md

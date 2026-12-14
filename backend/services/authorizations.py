@@ -5,15 +5,20 @@ expiration lifecycle, revocation, and tamper-evident audit logging.
 """
 
 from datetime import datetime, timedelta, timezone
+import asyncio
+import ipaddress
 import json
 import os
 import secrets
+import socket
 from typing import Any, Dict, List, Optional
+from urllib.parse import urlparse
 import uuid
 
 import dns.asyncresolver
 import dns.exception
 import dns.resolver
+import httpx
 
 from backend.db.database import get_db, db_queue
 from backend.services.scope import (
@@ -23,6 +28,7 @@ from backend.services.scope import (
     is_scope_authorized,
     PERMITTED_SCOPES,
     is_sandbox_target,
+    validate_destination_ip,
 )
 
 import logging
@@ -58,13 +64,28 @@ async def create_loa_authorization(
     authorized_by: str = "Client Enterprise Security",
     permitted_scope: str = "FULL_ACTIVE",
     operator_id: str = "local-operator-dev",
-    notes: Optional[str] = None
+    notes: Optional[str] = None,
+    admin_key: Optional[str] = None,
 ) -> Dict[str, Any]:
     """
     Creates and immediately verifies an enterprise Letter of Authorization (LOA) for a target domain.
     Replaces external DNS TXT requirements with legally binding signed authorization records.
+    In DRISHTI_PUBLIC_SAAS_MODE, non-sandbox targets require a valid DRISHTI_ADMIN_KEY.
     """
+    if permitted_scope not in PERMITTED_SCOPES:
+        raise ValueError(f"Unsupported scope '{permitted_scope}'. Permitted: {PERMITTED_SCOPES}")
+
     clean_target = normalize_domain(target_domain)
+
+    public_saas_mode = os.getenv("DRISHTI_PUBLIC_SAAS_MODE", "false").strip().lower() in ("true", "1", "yes", "on")
+    if public_saas_mode and not is_sandbox_target(clean_target):
+        expected_admin_key = os.getenv("DRISHTI_ADMIN_KEY", "").strip()
+        provided_key = (admin_key or "").strip()
+        if not expected_admin_key or not provided_key or not secrets.compare_digest(provided_key, expected_admin_key):
+            raise PermissionError(
+                "Self-attested LOA is disabled in Public SaaS mode. "
+                "Please complete DNS TXT or HTTP .well-known ownership verification instead."
+            )
     auth_id = f"auth-loa-{uuid.uuid4().hex[:10]}"
     now = datetime.now(timezone.utc)
     expires_at = now + timedelta(days=365)
@@ -118,10 +139,11 @@ async def create_loa_authorization(
 async def create_challenge(
     target_domain: str,
     permitted_scope: str = "FULL_PASSIVE",
-    operator_id: str = "local-operator-dev"
+    operator_id: str = "local-operator-dev",
+    verification_method: str = "dns_txt",
 ) -> Dict[str, Any]:
     """
-    Creates a new DNS TXT domain verification challenge:
+    Creates a new domain verification challenge (DNS TXT or HTTP .well-known):
     1. Validates and normalizes target domain.
     2. Rejects public suffixes / apex TLDs (e.g. .com, .org).
     3. Generates an unpredictable cryptographic token.
@@ -142,8 +164,17 @@ async def create_challenge(
             f"Invalid scope '{permitted_scope}'. Must be one of: {list(PERMITTED_SCOPES.keys())}"
         )
 
+    method = (verification_method or "dns_txt").strip().lower()
+    if method not in ("dns_txt", "http_well_known"):
+        raise ValueError(
+            f"Invalid verification_method '{verification_method}'. Must be 'dns_txt' or 'http_well_known'."
+        )
+
     token = f"drishti-verify-{secrets.token_hex(20)}"
-    challenge_record = f"_drishti-challenge.{normalized}"
+    if method == "http_well_known":
+        challenge_record = f"https://{normalized}/.well-known/drishti-verify.txt"
+    else:
+        challenge_record = f"_drishti-challenge.{normalized}"
     auth_id = f"auth-{uuid.uuid4().hex[:12]}"
     now = datetime.now(timezone.utc)
     expires_at = now + timedelta(hours=CHALLENGE_LIFETIME_HOURS)
@@ -154,13 +185,14 @@ async def create_challenge(
             id, target_domain, permitted_scope, operator_id, status,
             verification_method, verification_token, challenge_record_name,
             created_at, expires_at
-        ) VALUES (?, ?, ?, ?, 'pending', 'dns_txt', ?, ?, ?, ?)
+        ) VALUES (?, ?, ?, ?, 'pending', ?, ?, ?, ?, ?)
         """,
         (
             auth_id,
             normalized,
             permitted_scope,
             operator_id,
+            method,
             token,
             challenge_record,
             now.isoformat(),
@@ -171,7 +203,7 @@ async def create_challenge(
     await log_audit_event(
         event_type="challenge_created",
         target=normalized,
-        detail=f"Created DNS TXT challenge for scope {permitted_scope}. Record: {challenge_record}",
+        detail=f"Created {method} challenge for scope {permitted_scope}. Record: {challenge_record}",
         authorization_id=auth_id,
         operator_id=operator_id
     )
@@ -182,7 +214,7 @@ async def create_challenge(
         "permitted_scope": permitted_scope,
         "operator_id": operator_id,
         "status": "pending",
-        "verification_method": "dns_txt",
+        "verification_method": method,
         "challenge_record_name": challenge_record,
         "verification_token": token,
         "created_at": now.isoformat(),
@@ -258,51 +290,97 @@ async def verify_challenge(
 
     record_name = auth["challenge_record_name"]
     expected_token = auth["verification_token"]
+    method = auth.get("verification_method") or "dns_txt"
 
     observed_txts: List[str] = []
     verified = False
 
-    try:
-        if custom_resolver:
-            # Allows test fixtures to provide synchronous or async resolver mocks
-            if hasattr(custom_resolver, "query"):
-                answers = custom_resolver.query(record_name, "TXT")
-            elif hasattr(custom_resolver, "resolve"):
-                answers = custom_resolver.resolve(record_name, "TXT")
-            else:
-                answers = await custom_resolver(record_name, "TXT")
-            for rdata in answers:
-                txt = "".join(s.decode("utf-8") if isinstance(s, bytes) else str(s) for s in getattr(rdata, "strings", [str(rdata)]))
-                observed_txts.append(txt.strip("\"'"))
-        else:
-            resolver = dns.asyncresolver.Resolver()
-            resolver.lifetime = 4.0
-            answers = await resolver.resolve(record_name, "TXT")
-            for rdata in answers:
-                txt = "".join(s.decode("utf-8") if isinstance(s, bytes) else str(s) for s in rdata.strings)
-                observed_txts.append(txt.strip("\"'"))
+    if method == "http_well_known":
+        try:
+            parsed = urlparse(record_name)
+            hostname = (parsed.hostname or "").strip().lower()
+            if parsed.scheme != "https" or not hostname:
+                raise ValueError("Invalid HTTP verification URL.")
+            if hostname in ("localhost", "localhost.localdomain") or hostname.endswith((".local", ".internal")):
+                raise ValueError(f"SSRF protection blocked internal hostname: {hostname}")
 
-        for txt in observed_txts:
-            if txt == expected_token or expected_token in txt:
+            # Validate IP literal or resolved public IPs against SSRF ranges
+            try:
+                ipaddress.ip_address(hostname)
+                ok, reason = validate_destination_ip(hostname, allow_lab=False)
+                if not ok:
+                    raise ValueError(reason or "Blocked destination IP.")
+            except ValueError as ve:
+                if "Blocked" in str(ve) or "SSRF" in str(ve) or "private" in str(ve) or "loopback" in str(ve) or "link-local" in str(ve) or "multicast" in str(ve) or "reserved" in str(ve):
+                    raise
+                try:
+                    loop = asyncio.get_running_loop()
+                    addr_infos = await loop.getaddrinfo(hostname, 443, type=socket.SOCK_STREAM)
+                    for info in addr_infos:
+                        resolved_ip = info[4][0]
+                        ok, reason = validate_destination_ip(resolved_ip, allow_lab=False)
+                        if not ok:
+                            raise ValueError(reason or f"Blocked resolved IP {resolved_ip}.")
+                except socket.gaierror:
+                    # Allow httpx.AsyncClient to run (e.g. when mocked in tests; real network will fail cleanly)
+                    pass
+
+            async with httpx.AsyncClient(timeout=5.0, follow_redirects=False) as client:
+                resp = await client.get(record_name)
+            body_text = (resp.text or "")[:4096]
+            if resp.status_code == 200 and expected_token in body_text:
                 verified = True
-                break
+        except Exception:
+            verified = False
 
-    except (dns.resolver.NXDOMAIN, dns.resolver.NoAnswer, dns.resolver.NoNameservers, dns.exception.Timeout):
-        verified = False
-    except Exception as ex:
-        verified = False
+        if not verified:
+            return {
+                "success": False,
+                "message": f"Verification token not found at {record_name}.",
+                "authorization": auth
+            }
+    else:
+        try:
+            if custom_resolver:
+                # Allows test fixtures to provide synchronous or async resolver mocks
+                if hasattr(custom_resolver, "query"):
+                    answers = custom_resolver.query(record_name, "TXT")
+                elif hasattr(custom_resolver, "resolve"):
+                    answers = custom_resolver.resolve(record_name, "TXT")
+                else:
+                    answers = await custom_resolver(record_name, "TXT")
+                for rdata in answers:
+                    txt = "".join(s.decode("utf-8") if isinstance(s, bytes) else str(s) for s in getattr(rdata, "strings", [str(rdata)]))
+                    observed_txts.append(txt.strip("\"'"))
+            else:
+                resolver = dns.asyncresolver.Resolver()
+                resolver.lifetime = 4.0
+                answers = await resolver.resolve(record_name, "TXT")
+                for rdata in answers:
+                    txt = "".join(s.decode("utf-8") if isinstance(s, bytes) else str(s) for s in rdata.strings)
+                    observed_txts.append(txt.strip("\"'"))
 
-    if not verified:
-        return {
-            "success": False,
-            "message": f"Verification token not found in TXT records for {record_name}.",
-            "authorization": auth
-        }
+            for txt in observed_txts:
+                if txt == expected_token or expected_token in txt:
+                    verified = True
+                    break
 
-    # Verification Succeeded (via DNS TXT)
+        except (dns.resolver.NXDOMAIN, dns.resolver.NoAnswer, dns.resolver.NoNameservers, dns.exception.Timeout):
+            verified = False
+        except Exception:
+            verified = False
+
+        if not verified:
+            return {
+                "success": False,
+                "message": f"Verification token not found in TXT records for {record_name}.",
+                "authorization": auth
+            }
+
+    # Verification Succeeded
     now = datetime.now(timezone.utc)
     verified_expiry = now + timedelta(days=365)
-    auth["verification_method"] = "dns_txt"
+    auth["verification_method"] = method
 
     await db_queue.execute_write(
         """

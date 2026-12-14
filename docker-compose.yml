@@ -2,83 +2,85 @@
 
 services:
   # ---------------------------------------------------------------------------
-  # PostgreSQL 16 — findings, tenants, permission slips, CVE cache
+  # PostgreSQL 16 — primary relational store
   # ---------------------------------------------------------------------------
   postgres:
-    image: postgres:16
+    image: postgres:16-alpine
     container_name: drishti_postgres
     restart: unless-stopped
     environment:
-      POSTGRES_USER: postgres
-      POSTGRES_PASSWORD: devpass
-      POSTGRES_DB: drishti
-    ports:
-      - "5432:5432"
+      POSTGRES_USER: ${POSTGRES_USER:-drishti}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-drishti_pass}
+      POSTGRES_DB: ${POSTGRES_DB:-drishti}
     volumes:
-      - pgdata:/var/lib/postgresql/data
+      - drishti_pgdata:/var/lib/postgresql/data
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U postgres -d drishti"]
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER:-drishti} -d $${POSTGRES_DB:-drishti}"]
       interval: 5s
       timeout: 5s
       retries: 12
+      start_period: 10s
 
   # ---------------------------------------------------------------------------
-  # OWASP ZAP — runs as a daemon; the ZAP adapter talks to its REST API
+  # Redis 7 — rate limiting, caching, and task coordination
   # ---------------------------------------------------------------------------
-  zap:
-    image: ghcr.io/zaproxy/zaproxy:stable
-    container_name: drishti_zap
+  redis:
+    image: redis:7-alpine
+    container_name: drishti_redis
     restart: unless-stopped
-    command: >
-      zap.sh -daemon -host 0.0.0.0 -port 8080
-    ports:
-      - "8080:8080"
     volumes:
-      - ./zap-config.xml:/home/zap/.ZAP/config.xml:ro
+      - drishti_redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+      start_period: 5s
 
   # ---------------------------------------------------------------------------
-  # DRISHTI application — FastAPI backend + built React SPA
-  # Bundled CLI scanners: nmap, httpx, nuclei, trivy
+  # DRISHTI Application — FastAPI backend + built React SPA + CLI scanners
   # ---------------------------------------------------------------------------
-  drishti:
-    build: .
-    container_name: drishti_platform
+  drishti-app:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: drishti_app
     restart: unless-stopped
     depends_on:
       postgres:
         condition: service_healthy
-      zap:
-        condition: service_started
+      redis:
+        condition: service_healthy
     ports:
       - "8000:8000"
-    # nmap SYN/OS-detection scans need raw-socket privileges
     cap_add:
       - NET_RAW
       - NET_ADMIN
     environment:
       PYTHONUNBUFFERED: "1"
-      JWT_SECRET: ${JWT_SECRET:-drishti-local-dev-secret-key}
-      DRISHTI_DEV_MODE: ${DRISHTI_DEV_MODE:-true}
-      SANDBOX_ALLOWLIST: ${SANDBOX_ALLOWLIST:-scanme.nmap.org,example.com,localhost,127.0.0.1}
-      # Default: local Postgres defined above. Override with DOCKER_DATABASE_URL
-      # to point at Supabase (use the IPv4 pooler host, port 6543).
-      DATABASE_URL: ${DOCKER_DATABASE_URL:-postgresql://postgres:devpass@postgres:5432/drishti}
-      # OWASP ZAP REST API
-      ZAP_API_URL: ${ZAP_API_URL:-http://zap:8080}
-      ZAP_API_KEY: ${ZAP_API_KEY:-drishti-zap-key}
-      # Optional LLM provider keys (pass through from host env)
+      FORCE_LOCAL_MODE: ${FORCE_LOCAL_MODE:-false}
+      DATABASE_URL: ${DATABASE_URL:-postgresql://drishti:drishti_pass@postgres:5432/drishti}
+      REDIS_URL: ${REDIS_URL:-redis://redis:6379/0}
+      DRISHTI_PUBLIC_SAAS_MODE: ${DRISHTI_PUBLIC_SAAS_MODE:-true}
+      DRISHTI_DEV_MODE: ${DRISHTI_DEV_MODE:-false}
+      JWT_SECRET: ${JWT_SECRET:-drishti-change-in-production}
+      DRISHTI_ADMIN_KEY: ${DRISHTI_ADMIN_KEY:-}
+      SANDBOX_ALLOWLIST: ${SANDBOX_ALLOWLIST:-scanme.nmap.org,example.com}
       GROQ_API_KEY: ${GROQ_API_KEY:-}
-      NVIDIA_API_KEY: ${NVIDIA_API_KEY:-}
       GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+      NVIDIA_API_KEY: ${NVIDIA_API_KEY:-}
       HUGGINGFACE_API_KEY: ${HUGGINGFACE_API_KEY:-}
+      NVD_API_KEY: ${NVD_API_KEY:-}
     volumes:
-      - ./data:/app/data
+      - drishti_reports:/app/data/reports
     healthcheck:
-      test: ["CMD", "curl", "-f", "http://localhost:8000/health"]
+      test: ["CMD", "curl", "-fsS", "http://localhost:8000/api/health"]
       interval: 30s
       timeout: 10s
       retries: 3
-      start_period: 45s
+      start_period: 30s
 
 volumes:
-  pgdata:
+  drishti_pgdata:
+  drishti_redis_data:
+  drishti_reports:

@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { OperatorProfile } from '../types';
 import { DoodleIcon } from './DoodleIcon';
+import { isDemoModeEnabled, setDemoModeEnabled } from '../api/client';
 
 interface TopUtilityBarProps {
   operator?: OperatorProfile | null;
@@ -26,6 +27,7 @@ export const TopUtilityBar: React.FC<TopUtilityBarProps> = ({
 }) => {
   const [utcTime, setUtcTime] = useState<string>('');
   const [syntheticActive, setSyntheticActive] = useState<boolean>(false);
+  const [demoMode, setDemoMode] = useState<boolean>(() => isDemoModeEnabled());
   const [testingPipeline, setTestingPipeline] = useState<boolean>(false);
   const [pipelineResult, setPipelineResult] = useState<string | null>(null);
   const [isEditingTarget, setIsEditingTarget] = useState<boolean>(false);
@@ -59,9 +61,35 @@ export const TopUtilityBar: React.FC<TopUtilityBarProps> = ({
         setSyntheticActive(Boolean(e.detail.active));
       }
     };
+    const handleDemoModeEvent = (e: any) => {
+      if (e.detail?.enabled !== undefined) {
+        setDemoMode(Boolean(e.detail.enabled));
+      } else {
+        setDemoMode(isDemoModeEnabled());
+      }
+    };
     window.addEventListener('drishti_synthetic_fallback', handleFallbackEvent);
-    return () => window.removeEventListener('drishti_synthetic_fallback', handleFallbackEvent);
+    window.addEventListener('drishti_demo_mode_changed', handleDemoModeEvent);
+    return () => {
+      window.removeEventListener('drishti_synthetic_fallback', handleFallbackEvent);
+      window.removeEventListener('drishti_demo_mode_changed', handleDemoModeEvent);
+    };
   }, []);
+
+  const handleToggleDemoMode = () => {
+    const next = !demoMode;
+    setDemoModeEnabled(next);
+    setDemoMode(next);
+    if (showToast) {
+      showToast(
+        next ? 'warning' : 'info',
+        next ? 'Demo Mode Enabled' : 'Live Telemetry Mode Active',
+        next
+          ? 'API failures will fall back to deterministic synthetic data.'
+          : 'Strict live telemetry enforced. Synthetic fallback disabled.'
+      );
+    }
+  };
 
   const handleTestPipeline = async () => {
     setTestingPipeline(true);
@@ -140,6 +168,24 @@ export const TopUtilityBar: React.FC<TopUtilityBarProps> = ({
           <span className="w-1.5 h-1.5 bg-signalGreen animate-pulse"></span>
           <span>[ LIVE HUD ]</span>
         </div>
+
+        <button
+          type="button"
+          onClick={handleToggleDemoMode}
+          className={`inline-flex items-center space-x-1.5 px-2 py-0.5 border text-[10px] font-mono font-bold cursor-pointer transition-colors active:scale-95 ${
+            demoMode
+              ? 'border-vermilion/70 bg-vermilion/15 text-vermilion hover:bg-vermilion/25'
+              : 'border-signalGreen/50 bg-signalGreenBg text-signalGreen hover:bg-signalGreen/20'
+          }`}
+          title={
+            demoMode
+              ? 'Demo Mode active: failed API calls fall back to synthetic data. Click to switch to Live Telemetry.'
+              : 'Live Telemetry mode active: strict API errors, no synthetic fallback. Click to enable Demo Mode.'
+          }
+        >
+          <span className={`w-1.5 h-1.5 ${demoMode ? 'bg-vermilion' : 'bg-signalGreen'}`}></span>
+          <span>{demoMode ? '[ DEMO MODE ]' : '[ LIVE MODE ]'}</span>
+        </button>
 
         <button
           type="button"
