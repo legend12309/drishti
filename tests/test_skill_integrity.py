@@ -31,7 +31,8 @@ def test_no_phantom_tools_paths_in_registries():
 
 
 def test_global_skills_engine_directory_exists():
-    """Verifies that the global skills engine directory contains 400+ production skills."""
-    assert GLOBAL_SKILLS_DIR.exists()
+    """Verifies that the global skills engine directory contains 400+ production skills when present."""
+    if not GLOBAL_SKILLS_DIR.exists():
+        pytest.skip("Global user skills directory not present in CI or fresh clone")
     skills = [d for d in GLOBAL_SKILLS_DIR.iterdir() if d.is_dir()]
     assert len(skills) >= 400

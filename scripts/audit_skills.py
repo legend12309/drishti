@@ -23,9 +23,9 @@ def audit_skills() -> int:
 
     issues = []
 
-    # 1. Check Global Skills Directory
+    # 1. Check Global Skills Directory (optional — skipped in CI/fresh clones)
     if not GLOBAL_SKILLS_DIR.exists():
-        issues.append(f"[FAIL] Global skills directory not found: {GLOBAL_SKILLS_DIR}")
+        print(f"[INFO] Global skills directory not present ({GLOBAL_SKILLS_DIR}); skipping local-only check.")
     else:
         global_count = len([d for d in GLOBAL_SKILLS_DIR.iterdir() if d.is_dir()])
         print(f"[PASS] Global skills engine online: {global_count} specialist skills discovered.")
