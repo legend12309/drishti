@@ -28,7 +28,7 @@ jobs:
         env:
           FORCE_LOCAL_MODE: "true"
           DRISHTI_PUBLIC_SAAS_MODE: "false"
-        run: pytest tests/ -q
+        run: python -m pytest tests/ -q
 
   frontend-build:
     name: Frontend TypeScript & Vite Build

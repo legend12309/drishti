@@ -199,7 +199,7 @@ class AquaSecurityTrivyAdapter(BaseScannerAdapter):
             return False, None, f"Invalid filesystem path: {ex}"
 
         # Prevent scanning root directories (e.g., C:\ or /) and enforce approved workspace roots
-        if target_path in (Path("C:/"), Path("/"), Path("C:\\")):
+        if clean in ("/", "C:/", "C:\\") or target_path in (Path("C:/"), Path("/"), Path("C:\\")):
             return False, None, "Scanning filesystem root drive is prohibited by DRISHTI safety policy."
 
         # Ensure directory or file exists
