@@ -142,7 +142,8 @@ async def test_nmap_missing_executable_handling():
         authorized_domain="example.com"
     )
     assert result.status == ScannerExecutionState.SCANNER_UNAVAILABLE
-    assert "not found" in result.error_message.lower() or "cannot find" in result.error_message.lower() or "not available" in result.error_message.lower()
+    err_lower = result.error_message.lower()
+    assert "not found" in err_lower or "cannot find" in err_lower or "not available" in err_lower or "no such file" in err_lower
 
 
 @pytest.mark.asyncio

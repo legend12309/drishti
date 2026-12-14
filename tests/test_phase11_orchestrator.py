@@ -303,7 +303,8 @@ async def test_workflow_cancellation():
             await asyncio.sleep(2.0)
             return ScannerResult("id", clean_target, "httpx", "1.6.8", ScanProfile.SERVICE_METADATA_ENRICHMENT, ScannerExecutionState.COMPLETED)
 
-        with patch.object(scanner_registry.get_adapter("httpx"), "execute_scan", side_effect=slow_scan):
+        with patch.object(scanner_registry.get_adapter("httpx"), "execute_scan", side_effect=slow_scan), \
+             patch("socket.gethostbyname", return_value="93.184.216.34"):
             plan = CreateUnifiedScanPlanRequest(target=clean_target, scanners=["httpx"])
             res = await scan_orchestrator.create_workflow(plan)
             wf_id = res["workflow_id"]
