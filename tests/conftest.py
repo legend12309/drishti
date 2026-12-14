@@ -34,5 +34,13 @@ def bootstrap_test_database():
                 """,
                 (f"auth-pytest-seed-{idx}", dom, f"pytest-seed-{dom}", now, now, expires),
             )
+        if db_queue._queue is not None and db_queue._worker_task is not None and not db_queue._worker_task.done():
+            await db_queue._queue.put(None)
+            try:
+                await asyncio.wait_for(db_queue._worker_task, timeout=3.0)
+            except Exception:
+                db_queue._worker_task.cancel()
+            db_queue._worker_task = None
+            db_queue._queue = None
 
     asyncio.run(_setup())

@@ -385,10 +385,10 @@ class DatabaseQueue:
 
     async def _writer_loop(self):
         import aiosqlite
-        async with aiosqlite.connect(self.db_path) as db:
+        async with aiosqlite.connect(self.db_path, timeout=30.0) as db:
+            await db.execute("PRAGMA busy_timeout=15000;")
             await db.execute("PRAGMA journal_mode=WAL;")
             await db.execute("PRAGMA synchronous=NORMAL;")
-            await db.execute("PRAGMA busy_timeout=5000;")
             while True:
                 if self._queue is None:
                     break
@@ -521,11 +521,14 @@ async def get_db() -> AsyncGenerator[Any, None]:
     # SQLite fallback
     import aiosqlite
     DATA_DIR.mkdir(parents=True, exist_ok=True)
-    async with aiosqlite.connect(DB_PATH) as db:
+    async with aiosqlite.connect(DB_PATH, timeout=30.0) as db:
         db.row_factory = aiosqlite.Row
-        await db.execute("PRAGMA journal_mode=WAL;")
+        await db.execute("PRAGMA busy_timeout=15000;")
+        try:
+            await db.execute("PRAGMA journal_mode=WAL;")
+        except Exception:
+            pass
         await db.execute("PRAGMA synchronous=NORMAL;")
-        await db.execute("PRAGMA busy_timeout=5000;")
         yield db
 
 
