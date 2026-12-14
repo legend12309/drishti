@@ -85,7 +85,7 @@ async def add_enclave_attestation_and_security_headers(request: Request, call_ne
         response.headers["X-DRISHTI-Author"] = enclave["registered_author"]
         response.headers["X-DRISHTI-Enclave-Node"] = enclave["node_id"]
         response.headers["X-DRISHTI-Attestation-Signature"] = enclave["cryptographic_signature"]
-        response.headers["X-DRISHTI-IP-Protection"] = "Proprietary Academic Dissertation // Unauthorized Reproduction Forbidden"
+        response.headers["X-DRISHTI-IP-Protection"] = "MIT License // DRISHTI Open-Source Security Platform"
         response.headers["X-Content-Type-Options"] = "nosniff"
         response.headers["X-Frame-Options"] = "DENY"
     except Exception:
@@ -110,7 +110,7 @@ async def global_enclave_exception_shield(request: Request, exc: Exception):
             "path": request.url.path,
             "message": "Enclave fault shield: An unhandled condition was safely contained without state corruption.",
             "timestamp": datetime.now(timezone.utc).isoformat(),
-            "attestation": "DRISHTI Sovereign Cyber Defense Platform // Proprietary Academic Intellectual Property",
+            "attestation": "DRISHTI Open-Source Security Platform (MIT)",
         }
     )
 

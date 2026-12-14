@@ -37,35 +37,48 @@ To maintain legal compliance and prevent operational disruption, DRISHTI adheres
 
 ## Quickstart
 
-### 1. Automated Installation (Windows)
-Double-click `install.bat` or run:
-```powershell
-.\install.bat
-```
-This provisions a Python virtual environment (`.venv`), installs Python dependencies, and builds the React frontend.
+### 1. Recommended: Docker + PostgreSQL (Full Power)
+This is the recommended setup for open-source users, teams, and production deployments. It launches **FastAPI + React**, **PostgreSQL 16**, **Redis 7**, and pre-installed **Nmap, HTTPX, Nuclei, and Trivy** scanners in one command:
 
-### 2. Launching the Platform
-Run:
-```powershell
-.\start_drishti.bat
-```
-The FastAPI backend starts on `http://127.0.0.1:8000`, serving both the REST API and the bundled frontend interface.
-
-### 3. Manual Startup
 ```bash
-# Backend setup
+# 1. Clone the repository
+git clone https://github.com/legend12309/drishti.git
+cd drishti
+
+# 2. Configure your environment & add your own AI API keys (BYOK)
+cp .env.production.example .env
+# Edit .env and add any of: GROQ_API_KEY, GEMINI_API_KEY, NVIDIA_API_KEY, HUGGINGFACE_API_KEY
+
+# 3. Build and start the full stack
+docker compose up -d --build
+```
+Open **http://127.0.0.1:8000** in your browser.
+
+### 2. Bring Your Own API Keys (Full AI Power)
+DRISHTI works offline out of the box, and unlocks full **Cloud Accelerated AI** reasoning when you add your own API key(s) in either `.env` or directly in the UI (**Settings → `07_ CONFIG`**):
+- **Groq** (`GROQ_API_KEY`)
+- **Google Gemini** (`GEMINI_API_KEY`)
+- **NVIDIA NIM** (`NVIDIA_API_KEY`)
+- **Hugging Face** (`HUGGINGFACE_API_KEY` / `HF_TOKEN`)
+
+### 3. Alternative: Local Python / SQLite / Unified CLI (Zero-Container Setup)
+For single-user local development or running the standalone Windows desktop app (`DRISHTI.exe` with SQLite WAL):
+
+```bash
+cp .env.example .env
+# Set FORCE_LOCAL_MODE=true in .env to use local SQLite (data/drishti.db)
+
 python -m venv .venv
 source .venv/bin/activate  # On Windows: .venv\Scripts\activate
 pip install -r requirements.txt
 
-# Frontend build
-cd frontend
-npm install
-npm run build
-cd ..
+cd frontend && npm install && npm run build && cd ..
 
-# Run server
+# Run Web Platform
 python -m uvicorn backend.main:app --host 127.0.0.1 --port 8000
+
+# Or run all 5 pure-Python tools from the unified CLI
+python drishti_cli.py example.com --tools nmap,httpx,zap,nuclei,trivy
 ```
 
 ---
