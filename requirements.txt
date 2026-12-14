@@ -18,3 +18,4 @@ asyncpg>=0.29.0
 
 # PDF Report Generation
 weasyprint>=61.0
+reportlab>=4.2.0
