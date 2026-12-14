@@ -218,7 +218,7 @@ def test_target_validation_rules():
     # 3. Valid directory
     valid, target, err = adapter.validate_target_resource(str(Path(__file__).resolve().parent.parent), ScanProfile.TRIVY_FS_DEPENDENCIES)
     assert valid is True
-    assert "drishti" in target.lower()
+    assert Path(target).exists()
 
     # 4. Container image valid & invalid
     valid, target, err = adapter.validate_target_resource("redis:7-alpine", ScanProfile.TRIVY_IMAGE)

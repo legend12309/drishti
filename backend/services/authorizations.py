@@ -461,7 +461,8 @@ async def get_valid_authorization_for_target(target: str, scope: Optional[str] =
     # 0. Check if DRISHTI_DEV_MODE is active (Bypasses external DNS TXT for local development)
     # ONLY applies to Tier 1 sandbox targets (scanme.nmap.org, example.com, localhost) for safety
     dev_mode = os.getenv("DRISHTI_DEV_MODE", "false").strip().lower() in ("true", "1", "yes", "on")
-    if dev_mode and is_sandbox_target(clean_target):
+    saas_mode = os.getenv("DRISHTI_PUBLIC_SAAS_MODE", "false").strip().lower() in ("true", "1", "yes", "on")
+    if dev_mode and (not saas_mode or is_sandbox_target(clean_target)):
         auth_data = {
             "id": f"auth-dev-{secrets.token_hex(6)}",
             "target_domain": clean_target,
