@@ -256,11 +256,31 @@ class ProjectDiscoveryHttpxAdapter(BaseScannerAdapter):
                         try:
                             async with py_httpx.AsyncClient(transport=transport, timeout=client_timeout, follow_redirects=True, headers={"User-Agent": "DRISHTI-Service-Probe/1.0"}) as client:
                                 resp = await client.get(url)
-                                title = ""
-                                if "<title>" in resp.text:
-                                    title = resp.text.split("<title>")[1].split("</title>")[0].strip()[:80]
+                                import re as _re
+                                html_text = resp.text or ""
+                                title_m = _re.search(r"<title[^>]*>(.*?)</title>", html_text, _re.IGNORECASE | _re.DOTALL)
+                                title = _re.sub(r"\s+", " ", title_m.group(1)).strip()[:80] if title_m else ""
+
                                 server_h = resp.headers.get("server", "")
-                                techs = [server_h] if server_h else []
+                                powered_h = resp.headers.get("x-powered-by", "")
+                                techs = []
+                                if server_h:
+                                    techs.append(server_h)
+                                if powered_h and powered_h not in techs:
+                                    techs.append(powered_h)
+                                if "cf-ray" in resp.headers:
+                                    techs.append("Cloudflare")
+                                if "x-vercel-id" in resp.headers:
+                                    techs.append("Vercel")
+                                if "x-amz-cf-id" in resp.headers:
+                                    techs.append("AWS CloudFront")
+                                if "/_next/static" in html_text:
+                                    techs.append("Next.js")
+                                if "wp-content/" in html_text:
+                                    techs.append("WordPress")
+                                if "ng-version" in html_text:
+                                    techs.append("Angular")
+
                                 services.append(
                                     HttpServiceObservation(
                                         url=url,
@@ -280,6 +300,7 @@ class ProjectDiscoveryHttpxAdapter(BaseScannerAdapter):
                     if len(services) > 0:
                         break
 
+                duration = round(time.time() - started_at.timestamp(), 2)
                 return ScannerResult(
                     scan_id=scan_id,
                     target=norm_target,
@@ -290,7 +311,7 @@ class ProjectDiscoveryHttpxAdapter(BaseScannerAdapter):
                     http_services=services,
                     raw_output=f"Probed {len(services)} live HTTP services on {norm_target}.",
                     exit_code=0,
-                    duration_seconds=1.2,
+                    duration_seconds=duration,
                     started_at=started_at,
                     completed_at=datetime.now(timezone.utc),
                 )

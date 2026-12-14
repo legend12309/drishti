@@ -251,26 +251,59 @@ class NmapAdapter(BaseScannerAdapter):
 
                 port_observations = []
                 import httpx
+                import ssl
                 for p in open_ports:
                     prod = None
                     ver = None
                     serv_name = "tcp"
-                    if p in (80, 8000, 8080, 3000):
-                        serv_name = "http"
+                    extra_info = None
+                    if p in (80, 8000, 8080, 3000, 443, 8443):
+                        scheme = "https" if p in (443, 8443) else "http"
+                        serv_name = scheme
                         try:
-                            async with httpx.AsyncClient(timeout=2.5) as client:
-                                resp = await client.get(f"http://{norm_target}:{p}")
+                            async with httpx.AsyncClient(timeout=2.5, verify=False, follow_redirects=False) as client:
+                                resp = await client.get(f"{scheme}://{norm_target}:{p}")
                                 server_h = resp.headers.get("server", "")
+                                powered_h = resp.headers.get("x-powered-by", "")
                                 if server_h:
                                     parts = server_h.split()[0].split("/")
                                     prod = parts[0]
                                     ver = parts[1] if len(parts) > 1 else ""
+                                elif powered_h:
+                                    parts = powered_h.split()[0].split("/")
+                                    prod = parts[0]
+                                    ver = parts[1] if len(parts) > 1 else ""
                         except Exception:
                             pass
-                    elif p in (443, 8443):
-                        serv_name = "https"
-                    elif p == 22:
-                        serv_name = "ssh"
+                        if scheme == "https":
+                            try:
+                                ctx = ssl.create_default_context()
+                                conn = asyncio.open_connection(resolved_ip, p, ssl=ctx, server_hostname=norm_target)
+                                _, writer = await asyncio.wait_for(conn, timeout=2.0)
+                                ssl_obj = writer.get_extra_info("ssl_object")
+                                if ssl_obj:
+                                    extra_info = f"TLS {ssl_obj.version()}"
+                                writer.close()
+                                await writer.wait_closed()
+                            except Exception:
+                                pass
+                    elif p in (21, 22, 25, 110, 143):
+                        serv_map = {21: "ftp", 22: "ssh", 25: "smtp", 110: "pop3", 143: "imap"}
+                        serv_name = serv_map.get(p, "tcp")
+                        try:
+                            reader, writer = await asyncio.wait_for(asyncio.open_connection(resolved_ip, p), timeout=2.0)
+                            banner_bytes = await asyncio.wait_for(reader.read(256), timeout=1.5)
+                            writer.close()
+                            await writer.wait_closed()
+                            banner = banner_bytes.decode("utf-8", errors="ignore").strip().splitlines()[0]
+                            extra_info = banner[:100]
+                            if "OpenSSH" in banner:
+                                prod = "OpenSSH"
+                                ver = banner.split("OpenSSH_", 1)[-1].split()[0] if "OpenSSH_" in banner else ""
+                            elif banner.startswith("220 ") and len(banner.split()) >= 2:
+                                prod = banner.split()[1][:40]
+                        except Exception:
+                            pass
 
                     cpe_str = f"cpe:2.3:a:{prod.lower()}:{prod.lower()}:{ver}:*:*:*:*:*:*:*" if prod and ver else None
                     port_observations.append(
@@ -281,6 +314,7 @@ class NmapAdapter(BaseScannerAdapter):
                             service_name=serv_name,
                             product=prod,
                             version=ver,
+                            extra_info=extra_info,
                             cpe23=cpe_str,
                             confidence=0.98,
                         )
