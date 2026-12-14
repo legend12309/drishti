@@ -54,9 +54,9 @@ async def run_unified_scan(target: str, tools: list[str], as_json: bool = False)
                 {"url": s.url, "status": s.status_code, "title": s.title, "tech": s.technologies}
                 for s in res.http_services
             ],
-            "zap_alerts": [{"name": a.name, "risk": a.risk, "url": a.url} for a in res.zap_alerts],
-            "nuclei_findings": [{"id": n.template_id, "name": n.name, "severity": n.severity} for n in res.nuclei_findings],
-            "trivy_findings": [{"id": t.vulnerability_id, "pkg": t.pkg_name, "severity": t.severity} for t in res.trivy_findings],
+            "zap_alerts": [{"name": a.alert_name, "risk": a.risk, "url": a.url} for a in res.zap_alerts],
+            "nuclei_findings": [{"id": n.template_id, "name": n.template_name, "severity": n.severity} for n in res.nuclei_findings],
+            "trivy_findings": [{"id": t.vulnerability_id, "pkg": t.package_name, "severity": t.severity} for t in res.trivy_findings],
         }
         if not as_json:
             print(f"    -> {res.status.value} ({res.scanner_version}) in {res.duration_seconds}s | {res.raw_output}")
