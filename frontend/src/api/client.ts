@@ -287,7 +287,27 @@ export const apiClient = {
   },
 
   getProfile: () =>
-    drishtiFetch('/api/auth/profile', {}, { operator: BASELINE_SEED_DATA }),
+    drishtiFetch(
+      '/api/auth/profile',
+      {},
+      {
+        operator: {
+          id: 'local-operator-dev',
+          name: 'Alex Morgan',
+          email: 'a.morgan@drishti.sec',
+          role: 'SecOps Lead',
+          clearance: 'LEVEL 5 // TOP SECRET // AIR-GAP ENCLAVE',
+          organization: 'Cyber Intelligence Division',
+          avatar_text: 'OP',
+          permissions: ['FULL_PASSIVE_RECON', 'ATTACK_GRAPH_PATHFINDING'],
+          client_ip: '127.0.0.1',
+          mfa_enabled: true,
+          hardware_key_bound: true,
+          default_scope: 'FULL_PASSIVE',
+          token_fingerprint: 'SHA256: offline-fallback',
+        },
+      }
+    ),
 
   // 3. Reconnaissance
   getReconLatest: (target?: string) =>

@@ -18,14 +18,23 @@ import jwt
 
 from backend.db.database import db_queue, get_db
 
-JWT_SECRET = os.getenv("JWT_SECRET", "drishti-local-dev-secret-key")
 JWT_ALGORITHM = "HS256"
 ACCESS_TOKEN_EXPIRE_DAYS = 7
 PBKDF2_ITERATIONS = 200_000
+_INSECURE_JWT_SECRETS = {
+    "",
+    "drishti-local-dev-secret-key",
+    "drishti-change-in-production",
+    "change-this-to-a-32-character-random-secret-key",
+}
 
 
 def _get_jwt_secret() -> str:
-    return os.getenv("JWT_SECRET", "drishti-local-dev-secret-key")
+    secret = os.getenv("JWT_SECRET", "").strip()
+    saas_mode = os.getenv("DRISHTI_PUBLIC_SAAS_MODE", "false").strip().lower() in ("true", "1", "yes", "on")
+    if saas_mode and secret in _INSECURE_JWT_SECRETS:
+        raise RuntimeError("Insecure or missing JWT_SECRET in DRISHTI_PUBLIC_SAAS_MODE=true")
+    return secret or "drishti-local-dev-secret-key"
 
 
 async def ensure_users_table() -> None:

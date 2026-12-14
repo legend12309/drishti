@@ -88,6 +88,15 @@ def is_postgres_enabled() -> bool:
     ))
 
 
+def _is_saas_mode() -> bool:
+    return os.getenv("DRISHTI_PUBLIC_SAAS_MODE", "false").strip().lower() in ("true", "1", "yes", "on")
+
+
+def redact_pg_url(url: str) -> str:
+    """Masks password in PostgreSQL DSN before logging."""
+    return re.sub(r"(://[^:/@]+):[^@]+@", r"\1:***@", url or "")
+
+
 def get_clean_pg_url(url: str) -> str:
     """Cleans and standardizes PostgreSQL URL for asyncpg."""
     clean = url.strip()
@@ -275,40 +284,46 @@ class PostgresPoolManager:
 
     async def get_pool(self):
         current_loop = asyncio.get_running_loop()
-        needs_new_pool = (
-            self._pool is None
-            or getattr(self._pool, "_closed", True)
-            or getattr(self._pool, "_loop", None) != current_loop
-            or (getattr(self._pool, "_loop", None) and self._pool._loop.is_closed())
-        )
-        if needs_new_pool:
-            import asyncpg
-            # Hardened for cloud latency & Supabase Supavisor / PgBouncer resilience:
-            # - pool_size=10, max_size=20
-            # - statement_cache_size=0 (prevents prepared statement collision in Transaction Mode)
-            # - max_inactive_connection_lifetime=1800.0 (pool_recycle=1800)
-            # - command_timeout=30.0
-            server_settings = {"statement_cache_size": "0"} if ":6543" in self.dsn else {}
-            try:
-                self._pool = await asyncpg.create_pool(
-                    self.dsn,
-                    min_size=2,
-                    max_size=20,
-                    ssl="require",
-                    command_timeout=30.0,
-                    max_inactive_connection_lifetime=1800.0,
-                    statement_cache_size=0 if ":6543" in self.dsn else 100,
+        if (
+            self._pool is not None
+            and not getattr(self._pool, "_closed", True)
+            and getattr(self._pool, "_loop", None) == current_loop
+            and not (getattr(self._pool, "_loop", None) and self._pool._loop.is_closed())
+        ):
+            return self._pool
+
+        async with self._lock:
+            current_loop = asyncio.get_running_loop()
+            needs_new_pool = (
+                self._pool is None
+                or getattr(self._pool, "_closed", True)
+                or getattr(self._pool, "_loop", None) != current_loop
+                or (getattr(self._pool, "_loop", None) and self._pool._loop.is_closed())
+            )
+            if needs_new_pool:
+                import asyncpg
+                # Hardened for cloud latency & Supabase Supavisor / PgBouncer resilience:
+                # - pool_size=10, max_size=20
+                # - statement_cache_size=0 (prevents prepared statement collision in Transaction Mode)
+                # - max_inactive_connection_lifetime=1800.0 (pool_recycle=1800)
+                # - command_timeout=30.0
+                is_local_pg = (
+                    "sslmode=disable" in self.dsn.lower()
+                    or "@postgres:" in self.dsn
+                    or "@localhost:" in self.dsn
+                    or "@127.0.0.1:" in self.dsn
                 )
-            except Exception:
-                self._pool = await asyncpg.create_pool(
-                    self.dsn,
-                    min_size=2,
-                    max_size=20,
-                    command_timeout=30.0,
-                    max_inactive_connection_lifetime=1800.0,
-                    statement_cache_size=0 if ":6543" in self.dsn else 100,
-                )
-        return self._pool
+                pool_kwargs: Dict[str, Any] = {
+                    "min_size": 2,
+                    "max_size": 20,
+                    "command_timeout": 30.0,
+                    "max_inactive_connection_lifetime": 1800.0,
+                    "statement_cache_size": 0 if ":6543" in self.dsn else 100,
+                }
+                if not is_local_pg:
+                    pool_kwargs["ssl"] = "require"
+                self._pool = await asyncpg.create_pool(self.dsn, **pool_kwargs)
+            return self._pool
 
     async def close(self):
         if self._pool is not None:
@@ -402,18 +417,23 @@ class DatabaseQueue:
         if is_postgres_enabled() and pg_pool_manager:
             try:
                 pool = await pg_pool_manager.get_pool()
-                async with pool.acquire() as conn:
+                conn = await pool.acquire()
+            except Exception as pg_err:
+                if _is_saas_mode():
+                    raise RuntimeError(f"PostgreSQL connection failed in SaaS mode: {pg_err}") from pg_err
+                logger.warning(f"PostgreSQL execute_write connect failed ({pg_err}). Falling back to SQLite.")
+                _postgres_active = False
+            else:
+                try:
                     adapted_sql = adapt_sqlite_query_to_postgres(query)
                     clean_params = normalize_pg_params(params)
-                    # If statement has RETURNING id, return fetched value
                     if "RETURNING" in adapted_sql.upper():
                         res = await conn.fetchval(adapted_sql, *clean_params)
                         return res or 1
                     await conn.execute(adapted_sql, *clean_params)
                     return 1
-            except Exception as pg_err:
-                logger.warning(f"PostgreSQL execute_write failed ({pg_err}). Falling back to SQLite.")
-                _postgres_active = False
+                finally:
+                    await pool.release(conn)
 
         # SQLite fallback execution
         await self.start()
@@ -434,14 +454,20 @@ class DatabaseQueue:
         if is_postgres_enabled() and pg_pool_manager:
             try:
                 pool = await pg_pool_manager.get_pool()
-                async with pool.acquire() as conn:
+                conn = await pool.acquire()
+            except Exception as pg_err:
+                if _is_saas_mode():
+                    raise RuntimeError(f"PostgreSQL bulk write connect failed in SaaS mode: {pg_err}") from pg_err
+                logger.warning(f"PostgreSQL bulk write connect failed ({pg_err}). Falling back to SQLite.")
+                _postgres_active = False
+            else:
+                try:
                     adapted_sql = adapt_sqlite_query_to_postgres(query)
                     clean_param_list = [normalize_pg_params(p) for p in param_list]
                     await conn.executemany(adapted_sql, clean_param_list)
                     return len(clean_param_list)
-            except Exception as pg_err:
-                logger.warning(f"PostgreSQL bulk write failed ({pg_err}). Falling back to SQLite.")
-                _postgres_active = False
+                finally:
+                    await pool.release(conn)
 
         # SQLite fallback execution
         await self.start()
@@ -470,6 +496,8 @@ async def get_db() -> AsyncGenerator[Any, None]:
         try:
             pool = await pg_pool_manager.get_pool()
         except Exception as pg_err:
+            if _is_saas_mode():
+                raise RuntimeError(f"PostgreSQL pool acquire failed in SaaS mode: {pg_err}") from pg_err
             logger.warning(f"PostgreSQL pool acquire failed ({pg_err}). Falling back to SQLite.")
             _postgres_active = False
 
@@ -478,6 +506,8 @@ async def get_db() -> AsyncGenerator[Any, None]:
             try:
                 conn = await pool.acquire()
             except Exception as pg_err:
+                if _is_saas_mode():
+                    raise RuntimeError(f"PostgreSQL connection acquire failed in SaaS mode: {pg_err}") from pg_err
                 logger.warning(f"PostgreSQL connection acquire failed ({pg_err}). Falling back to SQLite.")
                 _postgres_active = False
 
@@ -600,15 +630,17 @@ async def init_db():
             return
         except Exception as pg_err:
             logger.warning(
-                f"PostgreSQL connection to {get_clean_pg_url(DATABASE_URL)} failed: {pg_err}. "
-                "Automatically activating local SQLite fallback mode."
+                f"PostgreSQL connection to {redact_pg_url(get_clean_pg_url(DATABASE_URL))} failed: {pg_err}."
             )
-            _postgres_active = False
             if pg_pool_manager:
                 try:
                     await pg_pool_manager.close()
                 except Exception:
                     pass
+            if _is_saas_mode():
+                raise RuntimeError(f"PostgreSQL initialization failed in SaaS mode: {pg_err}") from pg_err
+            logger.warning("Automatically activating local SQLite fallback mode.")
+            _postgres_active = False
 
     # SQLite initialization
     DATA_DIR.mkdir(parents=True, exist_ok=True)

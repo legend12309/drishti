@@ -5,11 +5,13 @@ validation, profile querying, and audit logging.
 """
 
 import os
+import time
+from collections import defaultdict
 from datetime import datetime, timedelta, timezone
-from typing import Any, Dict, Optional
+from typing import Any, Dict, List, Optional
 
 import jwt
-from fastapi import APIRouter, Header, HTTPException, status
+from fastapi import APIRouter, Header, HTTPException, Request, status
 from pydantic import BaseModel, Field
 
 from backend.services.authorizations import log_audit_event
@@ -82,9 +84,52 @@ DEFAULT_OPERATOR = {
 }
 
 
+_MEMORY_RATE_LIMITS: Dict[str, List[float]] = defaultdict(list)
+
+
+async def _enforce_auth_rate_limit(request: Request, action: str, limit: int = 20, window_seconds: int = 60) -> None:
+    """Rate-limits auth endpoints per client IP using Redis when available, with in-memory fallback."""
+    client_ip = request.client.host if request.client else "unknown"
+    key = f"drishti:ratelimit:{action}:{client_ip}"
+    redis_url = os.getenv("REDIS_URL", "").strip()
+    if redis_url:
+        try:
+            import redis.asyncio as aioredis
+            r = aioredis.from_url(redis_url, socket_connect_timeout=1.0, socket_timeout=1.0)
+            try:
+                count = await r.incr(key)
+                if count == 1:
+                    await r.expire(key, window_seconds)
+                if count > limit:
+                    raise HTTPException(
+                        status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+                        detail="Too many authentication attempts. Please retry shortly.",
+                    )
+                return
+            finally:
+                await r.aclose()
+        except HTTPException:
+            raise
+        except Exception:
+            pass
+
+    now = time.monotonic()
+    cutoff = now - window_seconds
+    timestamps = [t for t in _MEMORY_RATE_LIMITS[key] if t > cutoff]
+    if len(timestamps) >= limit:
+        _MEMORY_RATE_LIMITS[key] = timestamps
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail="Too many authentication attempts. Please retry shortly.",
+        )
+    timestamps.append(now)
+    _MEMORY_RATE_LIMITS[key] = timestamps
+
+
 @router.post("/register", status_code=status.HTTP_201_CREATED)
-async def register_user(payload: RegisterRequest):
+async def register_user(payload: RegisterRequest, request: Request):
     """Register a new user with PBKDF2-HMAC-SHA256 password hashing and issue an HS256 JWT."""
+    await _enforce_auth_rate_limit(request, "register", limit=15, window_seconds=60)
     email = payload.email.strip().lower()
     if "@" not in email or len(email) < 5:
         raise HTTPException(
@@ -133,11 +178,12 @@ async def register_user(payload: RegisterRequest):
 
 
 @router.post("/login")
-async def login_operator(payload: LoginRequest):
+async def login_operator(payload: LoginRequest, request: Request):
     """
     Authenticates a registered user (via PBKDF2) or local security operator.
     Issues a signed HS256 JWT access token.
     """
+    await _enforce_auth_rate_limit(request, "login", limit=20, window_seconds=60)
     identifier = (payload.email or payload.username or "").strip()
     if not identifier:
         raise HTTPException(

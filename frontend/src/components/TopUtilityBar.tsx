@@ -1,7 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { OperatorProfile } from '../types';
 import { DoodleIcon } from './DoodleIcon';
-import { isDemoModeEnabled, setDemoModeEnabled } from '../api/client';
+import { drishtiFetch, isDemoModeEnabled, setDemoModeEnabled } from '../api/client';
 
 interface TopUtilityBarProps {
   operator?: OperatorProfile | null;
@@ -38,8 +38,8 @@ export const TopUtilityBar: React.FC<TopUtilityBarProps> = ({
     if (resetting) return;
     setResetting(true);
     try {
-      const res = await fetch('/api/scans/reset', { method: 'POST' });
-      if (res.ok) {
+      const data = await drishtiFetch('/api/scans/reset', { method: 'POST' }, null as any);
+      if (data && data.status === 'success') {
         localStorage.removeItem('drishti_active_scan_id');
         window.dispatchEvent(new CustomEvent('drishti_platform_reset'));
         if (showToast) {

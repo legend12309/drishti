@@ -8,7 +8,10 @@ from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from backend.services.user_service import decode_access_token, get_user_by_id
 
 security = HTTPBearer(auto_error=False)
-JWT_SECRET = os.getenv("JWT_SECRET", "drishti-local-dev-secret-key")
+
+
+def is_public_saas_mode() -> bool:
+    return os.getenv("DRISHTI_PUBLIC_SAAS_MODE", "false").strip().lower() in ("true", "1", "yes", "on")
 
 
 async def verify_consent_token(
@@ -90,3 +93,30 @@ def require_role(*roles: str) -> Callable[..., Any]:
         return current_user
 
     return _role_guard
+
+
+def require_saas_role(*roles: str) -> Callable[..., Any]:
+    """Enforces JWT + RBAC when DRISHTI_PUBLIC_SAAS_MODE=true; allows local operator fallback otherwise."""
+    allowed = {r.strip().lower() for r in roles if r and r.strip()}
+
+    async def _saas_role_guard(
+        credentials: HTTPAuthorizationCredentials = Security(security),
+    ) -> Dict[str, Any]:
+        if is_public_saas_mode() or (credentials and credentials.credentials):
+            current_user = await get_current_user(credentials)
+            user_role = str(current_user.get("role", "")).strip().lower()
+            if allowed and user_role not in allowed:
+                raise HTTPException(
+                    status_code=status.HTTP_403_FORBIDDEN,
+                    detail=f"Insufficient permissions. Required role: {', '.join(roles)}",
+                )
+            return current_user
+        return {
+            "id": "local-operator-dev",
+            "email": "a.morgan@drishti.sec",
+            "name": "Alex Morgan",
+            "role": "admin",
+            "org_id": "default-org",
+        }
+
+    return _saas_role_guard

@@ -5,10 +5,11 @@ scope querying, and tamper-evident audit log inspection.
 """
 
 from typing import Any, Dict, List, Optional
-from fastapi import APIRouter, Header, HTTPException, Query, status
+from fastapi import APIRouter, Depends, Header, HTTPException, Query, status
 from pydantic import BaseModel, Field
 
 from backend.db.database import get_db
+from backend.middleware.auth import is_public_saas_mode, require_saas_role
 from backend.services.authorizations import (
     create_challenge,
     create_loa_authorization,
@@ -52,19 +53,21 @@ class RevokeAuthorizationRequest(BaseModel):
 async def grant_letter_of_authorization(
     payload: CreateLoaRequest,
     x_admin_key: Optional[str] = Header(default=None, alias="X-Admin-Key"),
+    current_user: Dict[str, Any] = Depends(require_saas_role("admin", "operator")),
 ):
     """
     Records and verifies an enterprise Letter of Authorization (LOA) for a target domain.
     Instantly grants verified active scanning permissions without requiring DNS TXT records.
     In DRISHTI_PUBLIC_SAAS_MODE, non-sandbox targets require a valid X-Admin-Key header.
     """
+    effective_operator = current_user["id"] if is_public_saas_mode() else payload.operator_id
     try:
         auth = await create_loa_authorization(
             target_domain=payload.target_domain,
             loa_reference=payload.loa_reference,
             authorized_by=payload.authorized_by,
             permitted_scope=payload.permitted_scope,
-            operator_id=payload.operator_id,
+            operator_id=effective_operator,
             notes=payload.notes,
             admin_key=x_admin_key,
         )
@@ -78,16 +81,20 @@ async def grant_letter_of_authorization(
 
 
 @router.post("/challenges", status_code=status.HTTP_201_CREATED)
-async def create_domain_challenge(payload: CreateChallengeRequest):
+async def create_domain_challenge(
+    payload: CreateChallengeRequest,
+    current_user: Dict[str, Any] = Depends(require_saas_role("admin", "operator", "analyst")),
+):
     """
     Creates a new domain ownership challenge (DNS TXT or HTTP .well-known) for a target domain.
     Returns the required challenge record/URL and verification token.
     """
+    effective_operator = current_user["id"] if is_public_saas_mode() else payload.operator_id
     try:
         challenge = await create_challenge(
             target_domain=payload.target_domain,
             permitted_scope=payload.permitted_scope,
-            operator_id=payload.operator_id,
+            operator_id=effective_operator,
             verification_method=payload.verification_method,
         )
         return {"status": "success", "challenge": challenge}
@@ -98,7 +105,10 @@ async def create_domain_challenge(payload: CreateChallengeRequest):
 
 
 @router.get("/challenges/{challenge_id}")
-async def get_challenge_status(challenge_id: str):
+async def get_challenge_status(
+    challenge_id: str,
+    _current_user: Dict[str, Any] = Depends(require_saas_role("admin", "operator", "analyst")),
+):
     """Retrieves status and details of a pending or active challenge."""
     auth = await get_authorization(challenge_id)
     if not auth:
@@ -107,7 +117,10 @@ async def get_challenge_status(challenge_id: str):
 
 
 @router.post("/verify")
-async def verify_domain_ownership(payload: VerifyChallengeRequest):
+async def verify_domain_ownership(
+    payload: VerifyChallengeRequest,
+    _current_user: Dict[str, Any] = Depends(require_saas_role("admin", "operator", "analyst")),
+):
     """
     Executes DNS TXT verification for a challenge token.
     If DNS record matches, authorization status becomes 'verified' with 30-day validity.
@@ -129,7 +142,10 @@ async def verify_domain_ownership(payload: VerifyChallengeRequest):
 
 
 @router.get("")
-async def query_authorizations(domain: Optional[str] = Query(None, description="Filter by domain")):
+async def query_authorizations(
+    domain: Optional[str] = Query(None, description="Filter by domain"),
+    _current_user: Dict[str, Any] = Depends(require_saas_role("admin", "operator", "analyst")),
+):
     """Lists authorizations with optional domain filtering."""
     try:
         items = await list_authorizations(domain)
@@ -173,7 +189,10 @@ async def get_permitted_scopes():
 
 
 @router.get("/audit")
-async def get_audit_log(limit: int = Query(50, ge=1, le=200)):
+async def get_audit_log(
+    limit: int = Query(50, ge=1, le=200),
+    _current_user: Dict[str, Any] = Depends(require_saas_role("admin", "operator")),
+):
     """Retrieves immutable audit event logs for compliance verification."""
     async with get_db() as db:
         async with db.execute(
@@ -185,7 +204,10 @@ async def get_audit_log(limit: int = Query(50, ge=1, le=200)):
 
 
 @router.get("/{auth_id}")
-async def get_authorization_detail(auth_id: str):
+async def get_authorization_detail(
+    auth_id: str,
+    _current_user: Dict[str, Any] = Depends(require_saas_role("admin", "operator", "analyst")),
+):
     """Retrieves an authorization by ID."""
     auth = await get_authorization(auth_id)
     if not auth:
@@ -194,13 +216,18 @@ async def get_authorization_detail(auth_id: str):
 
 
 @router.post("/{auth_id}/revoke")
-async def revoke_domain_authorization(auth_id: str, payload: RevokeAuthorizationRequest):
+async def revoke_domain_authorization(
+    auth_id: str,
+    payload: RevokeAuthorizationRequest,
+    current_user: Dict[str, Any] = Depends(require_saas_role("admin", "operator")),
+):
     """Revokes an authorization, immediately terminating scanning permissions."""
+    effective_operator = current_user["id"] if is_public_saas_mode() else payload.operator_id
     try:
         revoked = await revoke_authorization(
             auth_id=auth_id,
             reason=payload.reason,
-            operator_id=payload.operator_id
+            operator_id=effective_operator
         )
         return {"status": "success", "authorization": revoked}
     except ValueError as ve:

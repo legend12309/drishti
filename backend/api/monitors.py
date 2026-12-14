@@ -3,8 +3,10 @@ DRISHTI Scheduled Monitoring & Webhook Alerting API Router.
 """
 
 from typing import Any, Dict, List, Optional
-from fastapi import APIRouter, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, status
 from pydantic import BaseModel, Field
+
+from backend.middleware.auth import require_saas_role
 
 from backend.services.monitor_service import (
     create_monitor,
@@ -31,14 +33,19 @@ class UpdateMonitorRequest(BaseModel):
 
 
 @router.get("")
-async def list_monitors_endpoint() -> Dict[str, Any]:
+async def list_monitors_endpoint(
+    _current_user: Dict[str, Any] = Depends(require_saas_role("admin", "operator", "analyst")),
+) -> Dict[str, Any]:
     """Lists all scheduled monitors."""
     monitors: List[Dict[str, Any]] = await list_monitors()
     return {"monitors": monitors, "count": len(monitors)}
 
 
 @router.post("", status_code=status.HTTP_201_CREATED)
-async def create_monitor_endpoint(req: CreateMonitorRequest) -> Dict[str, Any]:
+async def create_monitor_endpoint(
+    req: CreateMonitorRequest,
+    _current_user: Dict[str, Any] = Depends(require_saas_role("admin", "operator", "analyst")),
+) -> Dict[str, Any]:
     """Creates a new scheduled monitor."""
     try:
         monitor = await create_monitor(
@@ -56,7 +63,11 @@ async def create_monitor_endpoint(req: CreateMonitorRequest) -> Dict[str, Any]:
 
 
 @router.patch("/{monitor_id}")
-async def update_monitor_endpoint(monitor_id: str, req: UpdateMonitorRequest) -> Dict[str, Any]:
+async def update_monitor_endpoint(
+    monitor_id: str,
+    req: UpdateMonitorRequest,
+    _current_user: Dict[str, Any] = Depends(require_saas_role("admin", "operator")),
+) -> Dict[str, Any]:
     """Enables/disables a monitor or updates its interval or webhook URL."""
     try:
         monitor = await update_monitor(
@@ -80,7 +91,10 @@ async def update_monitor_endpoint(monitor_id: str, req: UpdateMonitorRequest) ->
 
 
 @router.post("/{monitor_id}/run")
-async def run_monitor_endpoint(monitor_id: str) -> Dict[str, Any]:
+async def run_monitor_endpoint(
+    monitor_id: str,
+    _current_user: Dict[str, Any] = Depends(require_saas_role("admin", "operator")),
+) -> Dict[str, Any]:
     """Triggers an immediate monitor check and optional webhook alert delivery."""
     result = await run_monitor_once(monitor_id)
     if not result:
@@ -92,7 +106,10 @@ async def run_monitor_endpoint(monitor_id: str) -> Dict[str, Any]:
 
 
 @router.delete("/{monitor_id}")
-async def delete_monitor_endpoint(monitor_id: str) -> Dict[str, Any]:
+async def delete_monitor_endpoint(
+    monitor_id: str,
+    _current_user: Dict[str, Any] = Depends(require_saas_role("admin", "operator")),
+) -> Dict[str, Any]:
     """Removes a scheduled monitor."""
     deleted = await delete_monitor(monitor_id)
     if not deleted:
