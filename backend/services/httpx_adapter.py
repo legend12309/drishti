@@ -203,6 +203,18 @@ class ProjectDiscoveryHttpxAdapter(BaseScannerAdapter):
             # Fallback to pure-async Python HTTPX client when ProjectDiscovery httpx CLI binary is absent
             try:
                 norm_target = normalize_domain(target)
+                if authorized_domain and not is_in_scope(norm_target, authorized_domain):
+                    return ScannerResult(
+                        scan_id=scan_id,
+                        target=norm_target,
+                        scanner_name=self.scanner_name,
+                        scanner_version="none",
+                        profile=profile,
+                        status=ScannerExecutionState.FAILED,
+                        error_message=f"Scope Guard: Target {norm_target} is outside authorized domain {authorized_domain}",
+                        started_at=started_at,
+                        completed_at=datetime.now(timezone.utc),
+                    )
                 if resolved_ips and len(resolved_ips) > 0:
                     resolved_ip = resolved_ips[0]
                 else:
@@ -254,7 +266,7 @@ class ProjectDiscoveryHttpxAdapter(BaseScannerAdapter):
                             break
                         url = f"{scheme}://{th}:{p}" if p not in (80, 443) else f"{scheme}://{th}"
                         try:
-                            async with py_httpx.AsyncClient(transport=transport, timeout=client_timeout, follow_redirects=True, headers={"User-Agent": "DRISHTI-Service-Probe/1.0"}) as client:
+                            async with py_httpx.AsyncClient(transport=transport, timeout=client_timeout, follow_redirects=False, headers={"User-Agent": "DRISHTI-Service-Probe/1.0"}) as client:
                                 resp = await client.get(url)
                                 import re as _re
                                 html_text = resp.text or ""
@@ -404,6 +416,7 @@ class ProjectDiscoveryHttpxAdapter(BaseScannerAdapter):
 
             # Monitor execution with timeout and cancellation checks
             wait_task = asyncio.create_task(proc.communicate())
+            deadline = time.perf_counter() + float(timeout_seconds)
             if cancel_event:
                 while not wait_task.done():
                     if cancel_event.is_set():
@@ -423,10 +436,18 @@ class ProjectDiscoveryHttpxAdapter(BaseScannerAdapter):
                             started_at=started_at,
                             completed_at=datetime.now(timezone.utc),
                         )
+                    if time.perf_counter() >= deadline:
+                        proc.terminate()
+                        try:
+                            await asyncio.wait_for(proc.wait(), timeout=2.0)
+                        except asyncio.TimeoutError:
+                            proc.kill()
+                        raise asyncio.TimeoutError(f"httpx execution exceeded {timeout_seconds}s")
                     await asyncio.sleep(0.2)
 
+            remaining = max(0.1, deadline - time.perf_counter())
             stdout_bytes, stderr_bytes = await asyncio.wait_for(
-                wait_task, timeout=float(timeout_seconds)
+                wait_task, timeout=remaining
             )
             duration = round(time.perf_counter() - t0, 2)
             stdout_str = stdout_bytes.decode("utf-8", errors="replace")

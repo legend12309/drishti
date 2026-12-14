@@ -196,6 +196,18 @@ class NmapAdapter(BaseScannerAdapter):
             # Ensures zero-dummy live discovery across commodity environments
             try:
                 norm_target = normalize_domain(target)
+                if authorized_domain and not is_in_scope(norm_target, authorized_domain):
+                    return ScannerResult(
+                        scan_id=scan_id,
+                        target=norm_target,
+                        scanner_name=self.scanner_name,
+                        scanner_version="none",
+                        profile=profile,
+                        status=ScannerExecutionState.FAILED,
+                        error_message=f"Scope Guard: Target {norm_target} is outside authorized domain {authorized_domain}",
+                        started_at=started_at,
+                        completed_at=datetime.now(timezone.utc),
+                    )
                 if resolved_ips and len(resolved_ips) > 0:
                     resolved_ip = resolved_ips[0]
                 else:

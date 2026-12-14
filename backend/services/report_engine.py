@@ -927,8 +927,12 @@ async def synthesize_text_report(target: Optional[str] = None, scan_id: Optional
             pass
 
         await db.execute(
+            "DELETE FROM scan_reports WHERE scan_id = ?",
+            (actual_scan_id,),
+        )
+        await db.execute(
             """
-            INSERT OR REPLACE INTO scan_reports (
+            INSERT INTO scan_reports (
                 scan_id, file_path, file_size, status, report_metadata, content_text, created_at
             ) VALUES (?, ?, ?, ?, ?, ?, ?)
             """,

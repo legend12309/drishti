@@ -145,7 +145,7 @@ async def get_scan_graph(scan_id: str, target: Optional[str] = Query(None)):
             actual_scan_id = "wf-seed-vvdx-in"
 
     snapshot = await get_graph_snapshot(actual_scan_id)
-    if not snapshot and actual_scan_id != "wf-seed-vvdx-in":
+    if not snapshot:
         try:
             await build_attack_graph(GraphBuildRequest(scan_id=actual_scan_id, target_domain=target_name))
             snapshot = await get_graph_snapshot(actual_scan_id)

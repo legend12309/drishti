@@ -466,15 +466,27 @@ async def get_db() -> AsyncGenerator[Any, None]:
     """
     global _postgres_active
     if is_postgres_enabled() and pg_pool_manager:
+        pool = None
         try:
             pool = await pg_pool_manager.get_pool()
-            async with pool.acquire() as conn:
-                adapter = PostgresConnectionAdapter(conn)
-                yield adapter
-            return
         except Exception as pg_err:
-            logger.warning(f"PostgreSQL connection acquire failed ({pg_err}). Falling back to SQLite.")
+            logger.warning(f"PostgreSQL pool acquire failed ({pg_err}). Falling back to SQLite.")
             _postgres_active = False
+
+        if pool is not None:
+            conn = None
+            try:
+                conn = await pool.acquire()
+            except Exception as pg_err:
+                logger.warning(f"PostgreSQL connection acquire failed ({pg_err}). Falling back to SQLite.")
+                _postgres_active = False
+
+            if conn is not None:
+                try:
+                    yield PostgresConnectionAdapter(conn)
+                finally:
+                    await pool.release(conn)
+                return
 
     # SQLite fallback
     import aiosqlite
@@ -557,6 +569,16 @@ async def init_db():
                 if schema_file_010.exists():
                     ddl_010 = schema_file_010.read_text(encoding="utf-8")
                     await conn.execute(ddl_010)
+
+                # Ensure weaponization / graph columns exist on fresh PostgreSQL volumes
+                await conn.execute("""
+                    ALTER TABLE IF EXISTS vulnerabilities ADD COLUMN IF NOT EXISTS is_weaponized INTEGER DEFAULT 0;
+                    ALTER TABLE IF EXISTS vulnerabilities ADD COLUMN IF NOT EXISTS metasploit_module TEXT;
+                    ALTER TABLE IF EXISTS vulnerabilities ADD COLUMN IF NOT EXISTS cisa_kev INTEGER DEFAULT 0;
+                    ALTER TABLE IF EXISTS vulnerabilities ADD COLUMN IF NOT EXISTS dijkstra_cost REAL DEFAULT 1.0;
+                    ALTER TABLE IF EXISTS scan_reports ADD COLUMN IF NOT EXISTS content_text TEXT;
+                    ALTER TABLE IF EXISTS scan_reports ADD COLUMN IF NOT EXISTS report_metadata TEXT;
+                """)
 
                 # Apply PostgreSQL Row Level Security (RLS) & PostgREST hardening migration (Supabase only)
                 schema_file_011 = DATA_DIR / "migrations" / "011_enable_supabase_rls.sql"
