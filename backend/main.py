@@ -379,14 +379,15 @@ async def download_windows_exe():
 @app.get("/download/release", include_in_schema=True)
 async def download_windows_release():
     """Serves the standalone DRISHTI Windows-x64 binary release zip."""
-    zip_path = RELEASES_DIR / "DRISHTI-v1.0.0-Windows-x64.zip"
-    if not zip_path.exists():
-        raise HTTPException(status_code=404, detail="Release package not found")
-    return FileResponse(
-        path=str(zip_path),
-        filename="DRISHTI-v1.0.0-Windows-x64.zip",
-        media_type="application/zip",
-    )
+    for candidate in ("DRISHTI-v1.0.1-Windows-x64.zip", "DRISHTI-v1.0.0-Windows-x64.zip"):
+        zip_path = RELEASES_DIR / candidate
+        if zip_path.exists():
+            return FileResponse(
+                path=str(zip_path),
+                filename=candidate,
+                media_type="application/zip",
+            )
+    raise HTTPException(status_code=404, detail="Release package not found")
 
 @app.get("/download/standalone", include_in_schema=True)
 async def download_standalone_source():

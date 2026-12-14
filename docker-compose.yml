@@ -74,6 +74,7 @@ services:
       NVD_API_KEY: ${NVD_API_KEY:-}
     volumes:
       - drishti_reports:/app/data/reports
+      - ./releases:/app/releases:ro
     healthcheck:
       test: ["CMD", "curl", "-fsS", "http://localhost:8000/api/health"]
       interval: 30s
